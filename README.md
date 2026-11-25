@@ -300,13 +300,42 @@ from an automated source use the same explicit rules as manual processing.
 - Automated watching can select a profile.
 - Existing top-level `validation` and `cleaning` settings remain the default.
 
-Add reusable transformations such as:
+Reusable transformations are also supported in `cleaning` rules:
 
-- Renaming and standardizing fields.
-- Converting dates and numbers.
-- Mapping categories.
-- Filtering and deduplicating records.
-- Joining or summarizing datasets.
+- Renaming and standardizing fields with `column_aliases` and `standardize_column_names`.
+- Converting dates and numbers with the existing date, numeric, and constraint rules.
+- Mapping categories with `category_mappings`.
+- Filtering rows with `row_filters`.
+- Joining a supported local tabular file with `join`.
+- Aggregating rows with `summarize`.
+
+Example:
+
+```json
+{
+  "cleaning": {
+    "category_mappings": {
+      "status": { "A": "Active", "I": "Inactive" }
+    },
+    "row_filters": [
+      { "column": "amount", "operator": "gte", "value": 0 }
+    ],
+    "join": {
+      "file": "data/customer_segments.csv",
+      "on": "customer_id",
+      "how": "left"
+    },
+    "summarize": {
+      "group_by": ["status"],
+      "aggregations": { "amount": "sum" }
+    }
+  }
+}
+```
+
+Supported row-filter operators are `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`,
+`not_in`, `contains`, `not_null`, and `is_null`. Summary operations are `sum`,
+`mean`, `min`, `max`, `count`, `nunique`, and `first`.
 
 ### Phase 12 — Collect data from other places (complete)
 
@@ -467,6 +496,24 @@ Import a feed and deduplicate listings:
 datake jobs import data/jobs.json
 datake jobs list
 ```
+
+Configure preference matching in `config/settings.json`:
+
+```json
+{
+  "job_search": {
+    "titles": ["data analyst", "python developer"],
+    "locations": ["remote", "ho chi minh"],
+    "skills": ["python", "sql", "pandas"],
+    "keywords": ["analytics", "automation"],
+    "remote_only": false
+  }
+}
+```
+
+Datake scores imported listings from 0–100, sorts the highest matches first,
+and includes the match score and reasons in the API, CLI, frontend, and Excel
+export. Scoring is deterministic and does not automatically submit applications.
 
 Track a listing manually:
 

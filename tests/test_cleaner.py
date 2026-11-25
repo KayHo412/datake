@@ -133,3 +133,92 @@ def test_drop_duplicates_keeps_first(tmp_path: Path) -> None:
 
     assert result.rows_out == 1
     assert result.dataframe.iloc[0]["amount"] == 10
+
+
+def test_category_mappings_and_row_filters(tmp_path: Path) -> None:
+    config = write_settings(tmp_path)
+    payload = json.loads(config.read_text(encoding="utf-8"))
+    payload["cleaning"]["category_mappings"] = {"status": {"A": "Active"}}
+    payload["cleaning"]["row_filters"] = [
+        {"column": "amount", "operator": "gte", "value": 10}
+    ]
+    payload["cleaning"]["drop_if_missing"] = []
+    payload["cleaning"]["drop_duplicates"] = False
+    config.write_text(json.dumps(payload), encoding="utf-8")
+    settings = load_settings(config)
+    dataframe = pd.DataFrame(
+        {
+            "customer_id": [1, 2],
+            "email": ["ada@example.com", "alan@example.com"],
+            "signup_date": ["2024-01-15", "2024-02-01"],
+            "amount": [5, 20],
+            "status": ["A", "I"],
+        }
+    )
+
+    result = clean_dataframe(dataframe, settings)
+
+    assert len(result.dataframe) == 1
+    assert result.dataframe.iloc[0]["status"] == "I"
+
+
+def test_category_mapping_and_summary(tmp_path: Path) -> None:
+    config = write_settings(tmp_path)
+    payload = json.loads(config.read_text(encoding="utf-8"))
+    payload["cleaning"]["category_mappings"] = {"status": {"A": "Active"}}
+    payload["cleaning"]["row_filters"] = []
+    payload["cleaning"]["drop_if_missing"] = []
+    payload["cleaning"]["drop_duplicates"] = False
+    payload["cleaning"]["summarize"] = {
+        "group_by": ["status"],
+        "aggregations": {"amount": "sum"},
+    }
+    config.write_text(json.dumps(payload), encoding="utf-8")
+    settings = load_settings(config)
+    dataframe = pd.DataFrame(
+        {
+            "customer_id": [1, 2],
+            "email": ["ada@example.com", "alan@example.com"],
+            "signup_date": ["2024-01-15", "2024-02-01"],
+            "amount": [10, 20],
+            "status": ["A", "A"],
+        }
+    )
+
+    result = clean_dataframe(dataframe, settings)
+
+    assert list(result.dataframe.columns) == ["status", "amount_sum"]
+    assert result.dataframe.iloc[0]["status"] == "Active"
+    assert result.dataframe.iloc[0]["amount_sum"] == 30
+
+
+def test_join_local_csv(tmp_path: Path) -> None:
+    config = write_settings(tmp_path)
+    payload = json.loads(config.read_text(encoding="utf-8"))
+    payload["cleaning"]["row_filters"] = []
+    payload["cleaning"]["drop_if_missing"] = []
+    payload["cleaning"]["drop_duplicates"] = False
+    payload["cleaning"]["join"] = {
+        "file": "data/lookups.csv",
+        "on": "customer_id",
+        "how": "left",
+    }
+    config.write_text(json.dumps(payload), encoding="utf-8")
+    (tmp_path / "data" / "lookups.csv").write_text(
+        "customer_id,segment\n1,Enterprise\n",
+        encoding="utf-8",
+    )
+    settings = load_settings(config)
+    dataframe = pd.DataFrame(
+        {
+            "customer_id": [1, 2],
+            "email": ["ada@example.com", "alan@example.com"],
+            "signup_date": ["2024-01-15", "2024-02-01"],
+            "amount": [10, 20],
+        }
+    )
+
+    result = clean_dataframe(dataframe, settings)
+
+    assert list(result.dataframe["segment"])[0] == "Enterprise"
+    assert "Joined local file" in " ".join(result.actions)

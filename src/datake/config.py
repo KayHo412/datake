@@ -46,6 +46,21 @@ class CleaningSettings:
     drop_invalid_numeric: bool
     clamp_numeric: bool
     drop_invalid_emails: bool
+    category_mappings: dict[str, dict[str, Any]]
+    row_filters: tuple[dict[str, Any], ...]
+    summarize: dict[str, Any]
+    join: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class JobPreferences:
+    """Review-first preferences used to score imported job listings."""
+
+    titles: tuple[str, ...]
+    locations: tuple[str, ...]
+    skills: tuple[str, ...]
+    keywords: tuple[str, ...]
+    remote_only: bool
 
 
 @dataclass(frozen=True)
@@ -90,6 +105,7 @@ class Settings:
     validation: ValidationSettings
     cleaning: CleaningSettings
     jobs: tuple[JobSettings, ...]
+    job_preferences: JobPreferences
 
     @property
     def config_path(self) -> Path:
@@ -221,6 +237,7 @@ def load_settings(
             validation_raw,
         ),
         jobs=jobs,
+        job_preferences=_load_job_preferences(raw.get("job_search") or {}),
         profile_name=profile,
         available_profiles=tuple(sorted(profiles)),
         connector_timeout=connector_timeout,
@@ -232,6 +249,25 @@ def load_settings(
         connector_user_agent=str(
             connector_options.get("user_agent", "Datake/0.1")
         ),
+    )
+
+
+def _load_job_preferences(raw: Any) -> JobPreferences:
+    if not isinstance(raw, dict):
+        raise ConfigError("job_search must be an object")
+
+    def strings(key: str) -> tuple[str, ...]:
+        value = raw.get(key) or ()
+        if not isinstance(value, (list, tuple)):
+            raise ConfigError(f"job_search.{key} must be an array")
+        return tuple(str(item).strip().lower() for item in value if str(item).strip())
+
+    return JobPreferences(
+        titles=strings("titles"),
+        locations=strings("locations"),
+        skills=strings("skills"),
+        keywords=strings("keywords"),
+        remote_only=bool(raw.get("remote_only", False)),
     )
 
 
@@ -314,4 +350,24 @@ def _load_cleaning(
         drop_invalid_numeric=bool(cleaning_raw.get("drop_invalid_numeric", True)),
         clamp_numeric=bool(cleaning_raw.get("clamp_numeric", True)),
         drop_invalid_emails=bool(cleaning_raw.get("drop_invalid_emails", True)),
+        category_mappings={
+            str(column): dict(mapping)
+            for column, mapping in (cleaning_raw.get("category_mappings") or {}).items()
+            if isinstance(mapping, dict)
+        },
+        row_filters=tuple(
+            rule
+            for rule in (cleaning_raw.get("row_filters") or ())
+            if isinstance(rule, dict)
+        ),
+        summarize=(
+            dict(cleaning_raw["summarize"])
+            if isinstance(cleaning_raw.get("summarize"), dict)
+            else {}
+        ),
+        join=(
+            dict(cleaning_raw["join"])
+            if isinstance(cleaning_raw.get("join"), dict)
+            else {}
+        ),
     )

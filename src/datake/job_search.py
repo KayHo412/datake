@@ -10,6 +10,8 @@ from typing import Any
 
 import pandas as pd
 
+from datake.config import JobPreferences
+
 
 @dataclass(frozen=True)
 class JobListing:
@@ -22,6 +24,8 @@ class JobListing:
     remote: str
     salary: str
     posted_at: str
+    skills: str = ""
+    description: str = ""
     status: str = "new"
     notes: str = ""
 
@@ -32,6 +36,60 @@ class JobListing:
             for value in (self.title, self.company, self.location, self.url)
         )
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+
+
+def score_listing(
+    listing: dict[str, Any],
+    preferences: JobPreferences,
+) -> dict[str, Any]:
+    """Add a deterministic 0-100 preference score and human-readable reasons."""
+    score = 0
+    reasons: list[str] = []
+    searchable = " ".join(
+        str(listing.get(key, ""))
+        for key in ("title", "company", "location", "remote", "skills", "description")
+    ).lower()
+
+    title_matches = [title for title in preferences.titles if title in searchable]
+    if title_matches:
+        score += 40
+        reasons.append("title preference")
+
+    location_matches = [
+        location for location in preferences.locations
+        if location in searchable
+    ]
+    if location_matches:
+        score += 20
+        reasons.append("location preference")
+
+    skill_matches = [skill for skill in preferences.skills if skill in searchable]
+    if skill_matches:
+        score += min(30, 30 * len(skill_matches) // max(1, len(preferences.skills)))
+        reasons.append("skills match")
+
+    keyword_matches = [
+        keyword for keyword in preferences.keywords if keyword in searchable
+    ]
+    if keyword_matches:
+        score += 10
+        reasons.append("keyword match")
+
+    remote = str(listing.get("remote", "")).lower()
+    if preferences.remote_only:
+        location = str(listing.get("location", "")).lower()
+        if remote in {"true", "yes", "remote", "1"} or "remote" in location:
+            score += 10
+            reasons.append("remote preference")
+        else:
+            score = max(0, score - 20)
+
+    enriched = dict(listing)
+    enriched["match_score"] = min(100, score)
+    enriched["match_reasons"] = (
+        ", ".join(reasons) if reasons else "No strong preference match"
+    )
+    return enriched
 
 
 class JobSearchStore:
@@ -52,12 +110,27 @@ class JobSearchStore:
                     remote TEXT NOT NULL,
                     salary TEXT NOT NULL,
                     posted_at TEXT NOT NULL,
+                    skills TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '',
                     status TEXT NOT NULL,
                     notes TEXT NOT NULL,
                     imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
+            existing = {
+                row[1] for row in connection.execute("PRAGMA table_info(job_listings)")
+            }
+            if "skills" not in existing:
+                connection.execute(
+                    "ALTER TABLE job_listings "
+                    "ADD COLUMN skills TEXT NOT NULL DEFAULT ''"
+                )
+            if "description" not in existing:
+                connection.execute(
+                    "ALTER TABLE job_listings "
+                    "ADD COLUMN description TEXT NOT NULL DEFAULT ''"
+                )
 
     def import_listings(self, listings: list[JobListing]) -> int:
         """Insert new listings and update duplicate metadata without duplication."""
@@ -68,8 +141,8 @@ class JobSearchStore:
                     """
                     INSERT OR IGNORE INTO job_listings
                         (listing_id, title, company, location, url, remote, salary,
-                         posted_at, status, notes)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         posted_at, skills, description, status, notes)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         listing.listing_id,
@@ -80,6 +153,8 @@ class JobSearchStore:
                         listing.remote,
                         listing.salary,
                         listing.posted_at,
+                        listing.skills,
+                        listing.description,
                         listing.status,
                         listing.notes,
                     ),
@@ -87,10 +162,15 @@ class JobSearchStore:
                 inserted += cursor.rowcount
         return inserted
 
-    def list_listings(self, *, status: str | None = None) -> list[dict[str, Any]]:
+    def list_listings(
+        self,
+        *,
+        status: str | None = None,
+        preferences: JobPreferences | None = None,
+    ) -> list[dict[str, Any]]:
         query = """
             SELECT listing_id, title, company, location, url, remote, salary,
-                   posted_at, status, notes
+                   posted_at, skills, description, status, notes
             FROM job_listings
         """
         parameters: tuple[str, ...] = ()
@@ -109,10 +189,16 @@ class JobSearchStore:
             "remote",
             "salary",
             "posted_at",
+            "skills",
+            "description",
             "status",
             "notes",
         )
-        return [dict(zip(names, row, strict=True)) for row in rows]
+        listings = [dict(zip(names, row, strict=True)) for row in rows]
+        if preferences is not None:
+            listings = [score_listing(listing, preferences) for listing in listings]
+            listings.sort(key=lambda item: item["match_score"], reverse=True)
+        return listings
 
     def update_listing(
         self,
@@ -142,9 +228,13 @@ class JobSearchStore:
         if cursor.rowcount == 0:
             raise ValueError(f"Unknown listing: {listing_id}")
 
-    def export_excel(self, output: Path) -> Path:
+    def export_excel(
+        self,
+        output: Path,
+        preferences: JobPreferences | None = None,
+    ) -> Path:
         """Export listings and a status summary as separate Excel sheets."""
-        listings = self.list_listings()
+        listings = self.list_listings(preferences=preferences)
         frame = pd.DataFrame(listings)
         summary = (
             frame.groupby("status", as_index=False)
@@ -179,6 +269,9 @@ def read_job_feed(path: Path) -> list[JobListing]:
         "is_remote": "remote",
         "compensation": "salary",
         "date_posted": "posted_at",
+        "requirements": "skills",
+        "keywords": "skills",
+        "job_description": "description",
     }
     frame = frame.rename(columns=aliases)
     required = {"title", "company", "url"}
@@ -194,6 +287,8 @@ def read_job_feed(path: Path) -> list[JobListing]:
             remote=str(row.get("remote", "")),
             salary=str(row.get("salary", "")),
             posted_at=str(row.get("posted_at", "")),
+            skills=str(row.get("skills", "")),
+            description=str(row.get("description", "")),
         )
         for _, row in frame.iterrows()
     ]

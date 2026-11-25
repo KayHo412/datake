@@ -609,9 +609,13 @@ def main(argv: list[str] | None = None) -> int:
                 count = store.import_listings(read_job_feed(Path(args.value)))
                 print(f"Imported {count} new listing(s).")
             elif args.action == "list":
-                for listing in store.list_listings(status=args.status):
+                for listing in store.list_listings(
+                    status=args.status,
+                    preferences=settings.job_preferences,
+                ):
                     print(
                         f"{listing['listing_id']} {listing['status'].upper()} "
+                        f"score={listing['match_score']} "
                         f"{listing['title']} — {listing['company']} "
                         f"({listing['location']})"
                     )
@@ -625,7 +629,11 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 if not args.output:
                     parser.error("jobs export requires --output")
-                print(f"Exported: {store.export_excel(args.output)}")
+                exported = store.export_excel(
+                    args.output,
+                    preferences=settings.job_preferences,
+                )
+                print(f"Exported: {exported}")
             return 0
         except (ConfigError, OSError, ValueError) as exc:
             print(f"FAILED: {exc}", file=sys.stderr)

@@ -35,6 +35,13 @@
     "allowed_hosts": [],
     "user_agent": "Datake/0.1"
   },
+  "job_search": {
+    "titles": [],
+    "locations": [],
+    "skills": [],
+    "keywords": [],
+    "remote_only": false
+  },
   "jobs": [
     {
       "name": "input_cleanup",

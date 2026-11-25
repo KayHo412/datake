@@ -44,6 +44,8 @@ type JobListing = {
   posted_at: string
   status: 'new' | 'reviewed' | 'applied' | 'interview' | 'rejected' | string
   notes: string
+  match_score?: number
+  match_reasons?: string
 }
 
 type Job = {
@@ -427,13 +429,14 @@ function App() {
                 <div className="panel-header"><div><h2>Job listings</h2><p>{listings.length} listing(s)</p></div></div>
                 <div className="table-wrap">
                   <table className="jobs-table">
-                    <thead><tr><th>Position</th><th>Company</th><th>Location</th><th>Status</th><th>Notes</th><th>Link</th></tr></thead>
+                    <thead><tr><th>Position</th><th>Match</th><th>Company</th><th>Location</th><th>Status</th><th>Notes</th><th>Link</th></tr></thead>
                     <tbody>
                       {jobsLoading ? (
-                        <tr><td colSpan={6} className="empty">Loading listings...</td></tr>
+                        <tr><td colSpan={7} className="empty">Loading listings...</td></tr>
                       ) : listings.map((listing) => (
                         <tr key={listing.listing_id}>
                           <td><strong>{listing.title}</strong><span className="table-secondary">{listing.posted_at || 'Date not provided'}</span></td>
+                          <td><strong>{listing.match_score ?? 0}%</strong><span className="table-secondary">{listing.match_reasons || 'No preference match'}</span></td>
                           <td>{listing.company || '—'}<span className="table-secondary">{listing.remote ? `Remote: ${listing.remote}` : ''}</span></td>
                           <td>{listing.location || '—'}<span className="table-secondary">{listing.salary || ''}</span></td>
                           <td>
@@ -464,7 +467,7 @@ function App() {
                           <td>{listing.url ? <a className="job-link" href={listing.url} target="_blank" rel="noreferrer">Open</a> : '—'}</td>
                         </tr>
                       ))}
-                      {!jobsLoading && !listings.length && <tr><td colSpan={6} className="empty">No job listings found</td></tr>}
+                      {!jobsLoading && !listings.length && <tr><td colSpan={7} className="empty">No job listings found</td></tr>}
                     </tbody>
                   </table>
                 </div>

@@ -9,10 +9,12 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pandas as pd
 
 from datake.config import Settings
+from datake.file_reader import read_file
 from datake.validator import EMAIL_PATTERN, missing_mask
 
 logger = logging.getLogger(__name__)
@@ -58,6 +60,11 @@ def clean_dataframe(dataframe: pd.DataFrame, settings: Settings) -> CleanResult:
 
     if rules.drop_duplicates:
         working = _drop_duplicates(working, settings, actions, rejected)
+
+    working = _apply_category_mappings(working, settings, actions)
+    working = _apply_row_filters(working, settings, actions, rejected)
+    working = _apply_join(working, settings, actions)
+    working = _apply_summary(working, settings, actions)
 
     _downcast_whole_numbers(working, settings)
     working = working.reset_index(drop=True)
@@ -317,3 +324,190 @@ def _downcast_whole_numbers(dataframe: pd.DataFrame, settings: Settings) -> None
         if not bool((fractional == 0).all()):
             continue
         dataframe[column] = numeric.astype("int64")
+
+
+def _apply_category_mappings(
+    dataframe: pd.DataFrame,
+    settings: Settings,
+    actions: list[str],
+) -> pd.DataFrame:
+    """Replace configured category values without changing other values."""
+    working = dataframe.copy()
+    for column, mapping in settings.cleaning.category_mappings.items():
+        if column not in working.columns:
+            continue
+        converted = 0
+
+        def replace(value: object) -> object:
+            nonlocal converted
+            if pd.isna(value):
+                return value
+            replacement = mapping.get(str(value), value)
+            if replacement != value:
+                converted += 1
+            return replacement
+
+        working[column] = working[column].map(replace)
+        if converted:
+            actions.append(
+                f"Mapped {converted} value(s) in {column!r} using category rules"
+            )
+    return working
+
+
+def _apply_row_filters(
+    dataframe: pd.DataFrame,
+    settings: Settings,
+    actions: list[str],
+    rejected: list[pd.DataFrame],
+) -> pd.DataFrame:
+    """Keep rows matching configured predicates; dropped rows are audited."""
+    working = dataframe
+    for rule in settings.cleaning.row_filters:
+        column = str(rule.get("column", ""))
+        if not column or column not in working.columns:
+            continue
+        operator = str(rule.get("operator", "eq")).lower()
+        value = rule.get("value")
+        series = working[column]
+
+        if operator in {"eq", "equals"}:
+            mask = series.astype("string") == str(value)
+        elif operator in {"ne", "not_equals"}:
+            mask = series.astype("string") != str(value)
+        elif operator == "gt":
+            mask = pd.to_numeric(series, errors="coerce") > float(value)
+        elif operator == "gte":
+            mask = pd.to_numeric(series, errors="coerce") >= float(value)
+        elif operator == "lt":
+            mask = pd.to_numeric(series, errors="coerce") < float(value)
+        elif operator == "lte":
+            mask = pd.to_numeric(series, errors="coerce") <= float(value)
+        elif operator in {"in", "is_in"}:
+            choices = value if isinstance(value, list) else [value]
+            mask = series.astype("string").isin([str(item) for item in choices])
+        elif operator in {"not_in", "is_not_in"}:
+            choices = value if isinstance(value, list) else [value]
+            mask = ~series.astype("string").isin([str(item) for item in choices])
+        elif operator == "contains":
+            mask = series.astype("string").str.contains(str(value), na=False)
+        elif operator in {"not_null", "notna"}:
+            mask = series.notna()
+        elif operator in {"is_null", "isna"}:
+            mask = series.isna()
+        else:
+            continue
+
+        dropped = (~mask).fillna(True)
+        count = int(dropped.sum())
+        if count:
+            working = _without_rows(
+                working,
+                dropped,
+                rejected,
+                f"row filter: {column} {operator} {value!r}",
+            )
+            actions.append(
+                f"Filtered out {count} row(s) where {column!r} {operator} {value!r}"
+            )
+    return working.reset_index(drop=True)
+
+
+def _apply_join(
+    dataframe: pd.DataFrame,
+    settings: Settings,
+    actions: list[str],
+) -> pd.DataFrame:
+    """Join an approved local tabular file configured in the cleaning rules."""
+    join = settings.cleaning.join
+    if not join:
+        return dataframe
+    source = join.get("file") or join.get("path")
+    if not source:
+        raise ValueError("cleaning.join requires 'file' or 'path'")
+
+    source_path = Path(str(source)).expanduser()
+    if not source_path.is_absolute():
+        source_path = settings.project_root / source_path
+    result = read_file(source_path, settings)
+    if not result.succeeded or result.dataframe is None:
+        raise ValueError(result.error or f"Could not read join file: {source_path}")
+
+    left_on = join.get("left_on")
+    right_on = join.get("right_on")
+    if left_on and right_on:
+        merged = dataframe.merge(
+            result.dataframe,
+            how=str(join.get("how", "left")),
+            left_on=left_on,
+            right_on=right_on,
+            suffixes=tuple(join.get("suffixes", ["_left", "_right"])),
+        )
+        join_label = f"{left_on!r} to {right_on!r}"
+    else:
+        on = join.get("on")
+        if not on:
+            raise ValueError("cleaning.join requires 'on' or 'left_on' + 'right_on'")
+        merged = dataframe.merge(
+            result.dataframe,
+            how=str(join.get("how", "left")),
+            on=on,
+            suffixes=tuple(join.get("suffixes", ["_left", "_right"])),
+        )
+        join_label = repr(on)
+    actions.append(f"Joined local file {source_path.name!r} on {join_label}")
+    return merged
+
+
+def _apply_summary(
+    dataframe: pd.DataFrame,
+    settings: Settings,
+    actions: list[str],
+) -> pd.DataFrame:
+    """Optionally aggregate rows using configured pandas operations."""
+    summary = settings.cleaning.summarize
+    if not summary:
+        return dataframe
+    group_by = summary.get("group_by") or []
+    aggregations = summary.get("aggregations") or {}
+    if not isinstance(aggregations, dict):
+        raise ValueError("cleaning.summarize.aggregations must be an object")
+
+    valid_aggregations = {
+        column: operation
+        for column, operation in aggregations.items()
+        if column in dataframe.columns
+        and operation in {"sum", "mean", "min", "max", "count", "nunique", "first"}
+    }
+    if not valid_aggregations:
+        raise ValueError("cleaning.summarize has no valid aggregations")
+
+    groups = [
+        column
+        for column in group_by
+        if isinstance(column, str) and column in dataframe.columns
+    ]
+    if groups:
+        summarized = (
+            dataframe.groupby(groups, dropna=False)
+            .agg(valid_aggregations)
+            .reset_index()
+        )
+    else:
+        summarized = dataframe.agg(valid_aggregations).to_frame().T
+
+    if groups:
+        rename_columns = {
+            column: f"{column}_{operation}"
+            for column, operation in valid_aggregations.items()
+            if column in summarized.columns
+        }
+        summarized = summarized.rename(columns=rename_columns)
+
+    if isinstance(summarized.columns, pd.MultiIndex):
+        summarized.columns = [
+            str(column) if operation == "" else f"{column}_{operation}"
+            for column, operation in summarized.columns
+        ]
+    actions.append("Summarized rows using configured aggregation rules")
+    return summarized

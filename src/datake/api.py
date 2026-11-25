@@ -192,7 +192,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> dict[str, object]:
         require_api_key(request)
         store = JobSearchStore(runtime.history_db)
-        return {"listings": store.list_listings(status=status)}
+        return {
+            "listings": store.list_listings(
+                status=status,
+                preferences=runtime.job_preferences,
+            )
+        }
 
     @app.post("/jobs/listings/import", status_code=201)
     async def import_job_listings(
@@ -266,7 +271,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def export_job_listings(request: Request) -> FileResponse:
         require_api_key(request)
         output = runtime.project_root / "data" / "reports" / "job_checklist.xlsx"
-        JobSearchStore(runtime.history_db).export_excel(output)
+        JobSearchStore(runtime.history_db).export_excel(
+            output,
+            preferences=runtime.job_preferences,
+        )
         return FileResponse(
             output,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
