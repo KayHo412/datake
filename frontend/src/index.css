@@ -87,6 +87,15 @@ tbody tr:last-child td { border-bottom: 0; }
 .feed-import input { max-width: 220px; font-size: 12px; color: #657184; }
 .feed-import .primary-button { margin: 0; }
 .jobs-toolbar > .secondary-button { margin-right: 0; }
+.manual-job-form { margin-bottom: 12px; padding-bottom: 16px; }
+.manual-job-grid { display: grid; grid-template-columns: repeat(2, minmax(220px, 1fr)); gap: 0 16px; }
+.manual-job-grid label { display: grid; gap: 7px; margin: 14px 18px; color: #4d596a; font-size: 12px; font-weight: 600; }
+.manual-job-grid input, .manual-job-grid textarea { width: 100%; min-width: 0; border: 1px solid #d8dee7; border-radius: 6px; padding: 9px 10px; background: #fff; color: #172033; font: inherit; }
+.manual-job-grid input { height: 38px; }
+.manual-job-grid textarea { resize: vertical; }
+.manual-job-wide { grid-column: 1 / -1; }
+.manual-job-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 18px; }
+.manual-job-actions .primary-button { margin: 0; }
 .job-filter-row { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .job-filter-row label { font-size: 12px; color: #667085; }
 .job-filter-row select, .row-status { height: 34px; border: 1px solid #d8dee7; border-radius: 6px; background: #fff; color: #344054; font-size: 12px; padding: 0 8px; }
@@ -144,4 +153,6 @@ tbody tr:last-child td { border-bottom: 0; }
   .topbar { height: 68px; padding: 0 16px; }
   .content { padding: 16px; }
   .metric-grid { grid-template-columns: 1fr; }
+  .manual-job-grid { grid-template-columns: 1fr; }
+  .manual-job-wide { grid-column: auto; }
 }

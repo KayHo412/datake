@@ -52,6 +52,31 @@ def test_import_deduplicates_and_tracks_status(tmp_path: Path) -> None:
     assert updated[0]["notes"] == "Sent CV"
 
 
+def test_clear_listings_removes_all_saved_search_and_application_status(
+    tmp_path: Path,
+) -> None:
+    store = JobSearchStore(tmp_path / "jobs.db")
+    store.import_listings(
+        [
+            JobListing(
+                title="Data Analyst",
+                company="Example",
+                location="Finland",
+                url="https://example.test/jobs/1",
+                remote="",
+                salary="",
+                posted_at="",
+                status="applied",
+                notes="Sent CV",
+            )
+        ]
+    )
+
+    assert store.clear_listings() == 1
+    assert store.list_listings() == []
+    assert store.clear_listings() == 0
+
+
 def test_scrape_nokia_public_api() -> None:
     payload = {
         "items": [

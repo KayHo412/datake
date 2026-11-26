@@ -873,6 +873,12 @@ class JobSearchStore:
                 inserted += cursor.rowcount
         return inserted
 
+    def clear_listings(self) -> int:
+        """Delete all stored job-search listings and return the deleted count."""
+        with sqlite3.connect(self.database) as connection:
+            cursor = connection.execute("DELETE FROM job_listings")
+        return cursor.rowcount
+
     def list_listings(
         self,
         *,

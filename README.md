@@ -239,6 +239,26 @@ The backend accepts all configured tabular uploads, queues processing in the
 background, stores files and job metadata locally, and returns a cleaned file
 and JSON report. API job metadata survives server restarts.
 
+## Deploy on Railway
+
+The root `Dockerfile` builds the frontend and runs the FastAPI application.
+Deploy this repository from GitHub on Railway, then configure the service:
+
+1. Generate a Railway domain under **Settings → Networking**.
+2. Add a persistent volume mounted at `/app/data`. This preserves the SQLite
+   database, job preferences, uploaded files, and generated data across
+   redeploys.
+3. Add a `DATAKE_API_KEY` service variable with a long, unique secret. Enter
+   that same value under **Settings → API key** in the Datake web interface.
+4. Use a paid Railway plan for an always-on service; the free plan may sleep
+   when idle.
+
+The API key protects application API endpoints, but the web page and `/health`
+remain publicly reachable. Use an access proxy such as Cloudflare Access in
+front of a custom domain if the page itself must be restricted to your account.
+Keeping the service online also does not schedule job scraping; scraping is
+still started from the application.
+
 ## Future roadmap
 
 Datake currently has a command-line tool and a small backend MVP that read,

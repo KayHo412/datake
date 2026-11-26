@@ -614,6 +614,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Imported {count} new listing(s).")
             elif args.action == "scrape":
                 preferences = store.get_preferences(settings.job_preferences)
+                if not preferences.sources:
+                    cleared = store.clear_listings()
+                    print(
+                        "No job sources configured; "
+                        f"cleared {cleared} past listing(s)."
+                    )
+                    return 0
                 listings = scrape_configured_sources(preferences)
                 count = store.import_listings(listings)
                 print(

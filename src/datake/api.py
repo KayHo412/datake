@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
+from urllib.parse import urlparse
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,6 +22,7 @@ from datake.automation import write_report
 from datake.config import JobPreferences, Settings, load_settings
 from datake.history import ProcessingHistory
 from datake.job_search import (
+    JobListing,
     JobSearchStore,
     discover_career_sources,
     is_public_career_source_url,
@@ -282,7 +284,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     status_code=422,
                     detail="Sources must be public HTTPS job-page URLs",
                 )
-        JobSearchStore(runtime.history_db).save_preferences(preferences)
+        store = JobSearchStore(runtime.history_db)
+        store.save_preferences(preferences)
+        cleared_listings = store.clear_listings() if not preferences.sources else 0
         return {
             "titles": list(preferences.titles),
             "title_match_mode": preferences.title_match_mode,
@@ -292,6 +296,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "remote_only": preferences.remote_only,
             "sources": list(preferences.sources),
             "minimum_score": preferences.minimum_score,
+            "cleared_listings": cleared_listings,
         }
 
     @app.get("/jobs/listings")
@@ -342,6 +347,72 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             feed_path.unlink(missing_ok=True)
 
+    @app.post("/jobs/listings", status_code=201)
+    async def create_job_listing(request: Request) -> dict[str, object]:
+        require_api_key(request)
+        try:
+            payload = await request.json()
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON object required")
+
+        def text_field(name: str, *, required: bool = False) -> str:
+            value = payload.get(name, "")
+            if not isinstance(value, str):
+                raise HTTPException(status_code=422, detail=f"{name} must be a string")
+            value = value.strip()
+            if required and not value:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{name} is required",
+                )
+            return value
+
+        title = text_field("title", required=True)
+        company = text_field("company", required=True)
+        url = text_field("url")
+        if url:
+            parsed_url = urlparse(url)
+            if (
+                parsed_url.scheme not in {"http", "https"}
+                or not parsed_url.hostname
+                or parsed_url.username is not None
+                or parsed_url.password is not None
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail="url must be a valid HTTP or HTTPS URL",
+                )
+
+        listing = JobListing(
+            title=title,
+            company=company,
+            location=text_field("location"),
+            url=url,
+            remote=text_field("remote"),
+            salary=text_field("salary"),
+            posted_at=text_field("posted_at"),
+            description=text_field("description"),
+            notes=text_field("notes"),
+        )
+        store = JobSearchStore(runtime.history_db)
+        inserted = store.import_listings([listing])
+        record = next(
+            (
+                item
+                for item in store.list_listings()
+                if item["listing_id"] == listing.listing_id
+            ),
+            None,
+        )
+        if record is None:
+            raise HTTPException(
+                status_code=500,
+                detail="The job listing could not be saved",
+            )
+        return {"listing": record, "inserted": bool(inserted)}
+
     @app.patch("/jobs/listings/{listing_id}")
     async def update_job_listing(
         listing_id: str,
@@ -383,6 +454,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             store = JobSearchStore(runtime.history_db)
             preferences = store.get_preferences(runtime.job_preferences)
+            if not preferences.sources:
+                cleared = store.clear_listings()
+                return {"scraped": 0, "imported": 0, "cleared": cleared}
             listings = scrape_configured_sources(preferences)
             inserted = store.import_listings(listings)
         except (OSError, ValueError, json.JSONDecodeError) as exc:

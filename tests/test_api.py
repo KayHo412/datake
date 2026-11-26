@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 
 from datake.api import create_app
 from datake.config import load_settings
@@ -123,6 +125,68 @@ def test_job_listing_import_filter_update_and_export(tmp_path: Path) -> None:
     )
 
 
+def test_manually_create_job_listing_without_scrapable_url(tmp_path: Path) -> None:
+    client = TestClient(create_app(load_settings(write_settings(tmp_path))))
+
+    response = client.post(
+        "/jobs/listings",
+        json={
+            "title": "Energy Analyst",
+            "company": "Example Energy",
+            "location": "Helsinki, Finland",
+            "posted_at": "2026-11-25",
+            "remote": "Hybrid",
+            "salary": "€3,500/month",
+            "description": "Manual entry from the company careers page.",
+            "notes": "Could not scrape the site",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["inserted"] is True
+    listing = response.json()["listing"]
+    assert listing["title"] == "Energy Analyst"
+    assert listing["company"] == "Example Energy"
+    assert listing["url"] == ""
+    assert listing["status"] == "new"
+    assert listing["notes"] == "Could not scrape the site"
+    saved_listings = client.get("/jobs/listings").json()["listings"]
+    assert len(saved_listings) == 1
+    assert saved_listings[0]["listing_id"] == listing["listing_id"]
+
+    duplicate = client.post(
+        "/jobs/listings",
+        json={
+            "title": "Energy Analyst",
+            "company": "Example Energy",
+            "location": "Helsinki, Finland",
+        },
+    )
+    assert duplicate.status_code == 201
+    assert duplicate.json()["inserted"] is False
+    assert len(client.get("/jobs/listings").json()["listings"]) == 1
+
+
+def test_manual_job_api_validates_required_fields_and_url(tmp_path: Path) -> None:
+    client = TestClient(create_app(load_settings(write_settings(tmp_path))))
+
+    missing_title = client.post(
+        "/jobs/listings",
+        json={"company": "Example Energy"},
+    )
+    invalid_url = client.post(
+        "/jobs/listings",
+        json={
+            "title": "Energy Analyst",
+            "company": "Example Energy",
+            "url": "javascript:alert(1)",
+        },
+    )
+
+    assert missing_title.status_code == 422
+    assert invalid_url.status_code == 422
+
+
 def test_job_preferences_api(tmp_path: Path) -> None:
     settings = load_settings(write_settings(tmp_path))
     client = TestClient(create_app(settings))
@@ -157,6 +221,58 @@ def test_job_preferences_api(tmp_path: Path) -> None:
     assert loaded.status_code == 200
     assert loaded.json()["titles"] == ["python developer"]
     assert loaded.json()["title_match_mode"] == "exact"
+
+
+def test_empty_job_sources_clear_past_listings_and_scrape_stays_empty(
+    tmp_path: Path,
+) -> None:
+    client = TestClient(create_app(load_settings(write_settings(tmp_path))))
+    imported = client.post(
+        "/jobs/listings/import",
+        files={
+            "file": (
+                "jobs.json",
+                b'[{"title":"Old Job","company":"Example","url":"https://example.com/jobs/1"}]',
+                "application/json",
+            )
+        },
+    )
+    assert imported.status_code == 201
+    assert client.get("/jobs/listings").json()["listings"]
+
+    saved = client.put(
+        "/jobs/preferences",
+        json={"sources": []},
+    )
+
+    assert saved.status_code == 200
+    assert saved.json()["cleared_listings"] == 1
+    assert client.get("/jobs/listings").json()["listings"] == []
+
+    exported = client.post("/jobs/listings/export")
+    assert exported.status_code == 200
+    workbook = load_workbook(BytesIO(exported.content), read_only=True)
+    assert workbook["Job matches"].max_row <= 1
+    assert workbook["Summary"].max_row <= 1
+    workbook.close()
+
+    reimported = client.post(
+        "/jobs/listings/import",
+        files={
+            "file": (
+                "jobs.json",
+                b'[{"title":"Old Job","company":"Example","url":"https://example.com/jobs/1"}]',
+                "application/json",
+            )
+        },
+    )
+    assert reimported.status_code == 201
+
+    scraped = client.post("/jobs/scrape")
+
+    assert scraped.status_code == 200
+    assert scraped.json() == {"scraped": 0, "imported": 0, "cleared": 1}
+    assert client.get("/jobs/listings").json()["listings"] == []
 
 
 def test_job_source_discovery_api(tmp_path: Path) -> None:

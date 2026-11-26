@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Activity,
   AlertCircle,
@@ -8,6 +8,7 @@ import {
   FileSpreadsheet,
   LayoutDashboard,
   LoaderCircle,
+  Plus,
   Search,
   Settings,
   Upload,
@@ -46,6 +47,30 @@ type JobListing = {
   notes: string
   match_score?: number
   match_reasons?: string
+}
+
+type ManualJobForm = {
+  title: string
+  company: string
+  location: string
+  url: string
+  posted_at: string
+  salary: string
+  remote: string
+  description: string
+  notes: string
+}
+
+const EMPTY_MANUAL_JOB: ManualJobForm = {
+  title: '',
+  company: '',
+  location: '',
+  url: '',
+  posted_at: '',
+  salary: '',
+  remote: '',
+  description: '',
+  notes: '',
 }
 
 type JobPreferences = {
@@ -108,6 +133,9 @@ function App() {
   const [jobFeed, setJobFeed] = useState<File | null>(null)
   const [jobsLoading, setJobsLoading] = useState(false)
   const [jobMessage, setJobMessage] = useState('')
+  const [manualJobOpen, setManualJobOpen] = useState(false)
+  const [manualJob, setManualJob] = useState<ManualJobForm>(EMPTY_MANUAL_JOB)
+  const [manualJobSaving, setManualJobSaving] = useState(false)
   const [jobPreferences, setJobPreferences] = useState<JobPreferences>({
     titles: [],
     title_match_mode: 'similar',
@@ -208,7 +236,11 @@ function App() {
       setSkillsInput(payload.skills.join(', '))
       setKeywordsInput(payload.keywords.join(', '))
       setSourcesInput(payload.sources.join('\n'))
-      setMessage('Job preferences saved')
+      setMessage(
+        payload.cleared_listings
+          ? `Job preferences saved; removed ${payload.cleared_listings} past listing(s) because no sources are configured`
+          : 'Job preferences saved',
+      )
       await loadJobs(jobFilter)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Unable to save preferences')
@@ -320,12 +352,39 @@ function App() {
       })
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.detail || 'Scrape failed')
-      setJobMessage(`Scraped ${payload.scraped} listing(s); imported ${payload.imported} new listing(s)`)
+      setJobMessage(
+        payload.cleared !== undefined
+          ? `No job sources configured; removed ${payload.cleared} past listing(s)`
+          : `Scraped ${payload.scraped} listing(s); imported ${payload.imported} new listing(s)`,
+      )
       await loadJobs(jobFilter)
     } catch (error) {
       setJobMessage(error instanceof Error ? error.message : 'Unable to scrape jobs')
     } finally {
       setJobsLoading(false)
+    }
+  }
+
+  const addManualJob = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setManualJobSaving(true)
+    setJobMessage('')
+    try {
+      const response = await fetch(`${API_BASE}/jobs/listings`, {
+        method: 'POST',
+        headers: { ...headers(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(manualJob),
+      })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.detail || 'Unable to add job listing')
+      setManualJob(EMPTY_MANUAL_JOB)
+      setManualJobOpen(false)
+      setJobMessage(payload.inserted ? 'Job added to your list' : 'This job is already in your list')
+      await loadJobs(jobFilter)
+    } catch (error) {
+      setJobMessage(error instanceof Error ? error.message : 'Unable to add job listing')
+    } finally {
+      setManualJobSaving(false)
     }
   }
 
@@ -597,10 +656,50 @@ function App() {
                   </button>
                 </div>
                 <button className="secondary-button" disabled={jobsLoading} onClick={scrapeJobs}>Scrape configured sources</button>
+                <button
+                  className="secondary-button"
+                  disabled={jobsLoading}
+                  onClick={() => {
+                    setJobMessage('')
+                    setManualJobOpen(!manualJobOpen)
+                  }}
+                >
+                  <Plus size={16} /> Add job manually
+                </button>
                 <button className="secondary-button" onClick={exportJobs}><Download size={16} /> Export Excel</button>
               </div>
 
-              {jobMessage && <div className="notice error"><AlertCircle size={16} /> {jobMessage}</div>}
+              {jobMessage && (
+                <div className={jobMessage.includes('job added to your list') || jobMessage.includes('already in your list') ? 'notice success' : 'notice error'}>
+                  <AlertCircle size={16} /> {jobMessage}
+                </div>
+              )}
+
+              {manualJobOpen && (
+                <form className="panel manual-job-form" onSubmit={addManualJob}>
+                  <div className="panel-header">
+                    <div><h2>Add a job manually</h2><p>Enter the details if the career page could not be scraped</p></div>
+                  </div>
+                  <div className="manual-job-grid">
+                    <label>Job title<input required maxLength={300} value={manualJob.title} onChange={(event) => setManualJob({...manualJob, title: event.target.value})} /></label>
+                    <label>Company<input required maxLength={200} value={manualJob.company} onChange={(event) => setManualJob({...manualJob, company: event.target.value})} /></label>
+                    <label>Location<input maxLength={200} value={manualJob.location} onChange={(event) => setManualJob({...manualJob, location: event.target.value})} /></label>
+                    <label>Job URL (optional)<input type="url" maxLength={2000} value={manualJob.url} onChange={(event) => setManualJob({...manualJob, url: event.target.value})} placeholder="https://…" /></label>
+                    <label>Posted date<input type="date" value={manualJob.posted_at} onChange={(event) => setManualJob({...manualJob, posted_at: event.target.value})} /></label>
+                    <label>Salary<input maxLength={200} value={manualJob.salary} onChange={(event) => setManualJob({...manualJob, salary: event.target.value})} /></label>
+                    <label>Remote / workplace<input maxLength={100} value={manualJob.remote} onChange={(event) => setManualJob({...manualJob, remote: event.target.value})} placeholder="Remote, hybrid, onsite" /></label>
+                    <label className="manual-job-wide">Description<textarea rows={3} maxLength={10000} value={manualJob.description} onChange={(event) => setManualJob({...manualJob, description: event.target.value})} /></label>
+                    <label className="manual-job-wide">Notes<textarea rows={2} maxLength={5000} value={manualJob.notes} onChange={(event) => setManualJob({...manualJob, notes: event.target.value})} /></label>
+                  </div>
+                  <div className="manual-job-actions">
+                    <button className="secondary-button" type="button" disabled={manualJobSaving} onClick={() => setManualJobOpen(false)}>Cancel</button>
+                    <button className="primary-button" type="submit" disabled={manualJobSaving}>
+                      {manualJobSaving ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}
+                      {manualJobSaving ? 'Adding…' : 'Add job'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               <div className="job-filter-row">
                 <label htmlFor="job-status-filter">Status</label>
@@ -660,7 +759,7 @@ function App() {
                               }}
                             />
                           </td>
-                          <td>{listing.url ? <a className="job-link" href={listing.url} target="_blank" rel="noreferrer">Open</a> : '—'}</td>
+                          <td>{listing.url ? <a className="job-link" href={listing.url} target="_blank" rel="noreferrer">Open</a> : 'Manual'}</td>
                         </tr>
                       ))}
                       {!jobsLoading && !listings.length && <tr><td colSpan={7} className="empty">No job listings found</td></tr>}
