@@ -40,7 +40,10 @@
     "locations": [],
     "skills": [],
     "keywords": [],
-    "remote_only": false
+    "remote_only": false,
+    "sources": [
+      "https://jobs.nokia.com/en/sites/CX_1/jobs?location=Finland&locationId=300000000471640&locationLevel=country&mode=location"
+    ]
   },
   "jobs": [
     {

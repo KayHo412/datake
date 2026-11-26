@@ -122,6 +122,32 @@ def test_job_listing_import_filter_update_and_export(tmp_path: Path) -> None:
     )
 
 
+def test_job_preferences_api(tmp_path: Path) -> None:
+    settings = load_settings(write_settings(tmp_path))
+    client = TestClient(create_app(settings))
+
+    saved = client.put(
+        "/jobs/preferences",
+        json={
+            "titles": ["Python Developer"],
+            "locations": ["Finland"],
+            "skills": ["Python", "SQL"],
+            "keywords": ["Automation"],
+            "remote_only": False,
+            "sources": [
+                "https://jobs.nokia.com/en/sites/CX_1/jobs?location=Finland"
+            ],
+            "minimum_score": 30,
+        },
+    )
+    assert saved.status_code == 200
+    assert saved.json()["minimum_score"] == 30
+
+    loaded = client.get("/jobs/preferences")
+    assert loaded.status_code == 200
+    assert loaded.json()["titles"] == ["python developer"]
+
+
 def test_api_rejects_unsupported_upload(tmp_path: Path) -> None:
     client = TestClient(create_app(load_settings(write_settings(tmp_path))))
 

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
+from urllib.parse import urlparse
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,9 +19,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from datake.automation import write_report
-from datake.config import Settings, load_settings
+from datake.config import JobPreferences, Settings, load_settings
 from datake.history import ProcessingHistory
-from datake.job_search import JobSearchStore, read_job_feed
+from datake.job_search import (
+    JobSearchStore,
+    read_job_feed,
+    scrape_configured_sources,
+)
 from datake.processor import ProcessResult, process_file
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
@@ -185,6 +190,78 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "recent_runs": reports,
         }
 
+    @app.get("/jobs/preferences")
+    def get_job_preferences(request: Request) -> dict[str, object]:
+        require_api_key(request)
+        preferences = JobSearchStore(runtime.history_db).get_preferences(
+            runtime.job_preferences
+        )
+        return {
+            "titles": list(preferences.titles),
+            "locations": list(preferences.locations),
+            "skills": list(preferences.skills),
+            "keywords": list(preferences.keywords),
+            "remote_only": preferences.remote_only,
+            "sources": list(preferences.sources),
+            "minimum_score": preferences.minimum_score,
+        }
+
+    @app.put("/jobs/preferences")
+    async def save_job_preferences(request: Request) -> dict[str, object]:
+        require_api_key(request)
+        try:
+            payload = await request.json()
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON object required")
+
+        def string_list(name: str) -> tuple[str, ...]:
+            value = payload.get(name, [])
+            if not isinstance(value, list) or any(
+                not isinstance(item, str) for item in value
+            ):
+                raise HTTPException(status_code=422, detail=f"{name} must be an array")
+            return tuple(item.strip().lower() for item in value if item.strip())
+
+        minimum_score = payload.get("minimum_score", 0)
+        if not isinstance(minimum_score, int) or isinstance(minimum_score, bool):
+            raise HTTPException(
+                status_code=422,
+                detail="minimum_score must be an integer",
+            )
+        minimum_score = max(0, min(100, minimum_score))
+        remote_only = payload.get("remote_only", False)
+        if not isinstance(remote_only, bool):
+            raise HTTPException(status_code=422, detail="remote_only must be boolean")
+
+        preferences = JobPreferences(
+            titles=string_list("titles"),
+            locations=string_list("locations"),
+            skills=string_list("skills"),
+            keywords=string_list("keywords"),
+            remote_only=remote_only,
+            sources=string_list("sources"),
+            minimum_score=minimum_score,
+        )
+        for source in preferences.sources:
+            parsed = urlparse(source)
+            if parsed.scheme != "https" or parsed.hostname not in {"jobs.nokia.com"}:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Only approved HTTPS sources are supported: jobs.nokia.com",
+                )
+        JobSearchStore(runtime.history_db).save_preferences(preferences)
+        return {
+            "titles": list(preferences.titles),
+            "locations": list(preferences.locations),
+            "skills": list(preferences.skills),
+            "keywords": list(preferences.keywords),
+            "remote_only": preferences.remote_only,
+            "sources": list(preferences.sources),
+            "minimum_score": preferences.minimum_score,
+        }
+
     @app.get("/jobs/listings")
     def list_job_listings(
         request: Request,
@@ -192,10 +269,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> dict[str, object]:
         require_api_key(request)
         store = JobSearchStore(runtime.history_db)
+        preferences = store.get_preferences(runtime.job_preferences)
         return {
             "listings": store.list_listings(
                 status=status,
-                preferences=runtime.job_preferences,
+                preferences=preferences,
             )
         }
 
@@ -267,14 +345,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Listing not found")
         return listing
 
+    @app.post("/jobs/scrape")
+    def scrape_job_listings(request: Request) -> dict[str, object]:
+        require_api_key(request)
+        try:
+            store = JobSearchStore(runtime.history_db)
+            preferences = store.get_preferences(runtime.job_preferences)
+            listings = scrape_configured_sources(preferences)
+            inserted = store.import_listings(listings)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"scraped": len(listings), "imported": inserted}
+
     @app.post("/jobs/listings/export")
     def export_job_listings(request: Request) -> FileResponse:
         require_api_key(request)
         output = runtime.project_root / "data" / "reports" / "job_checklist.xlsx"
-        JobSearchStore(runtime.history_db).export_excel(
-            output,
-            preferences=runtime.job_preferences,
-        )
+        store = JobSearchStore(runtime.history_db)
+        preferences = store.get_preferences(runtime.job_preferences)
+        store.export_excel(output, preferences=preferences)
         return FileResponse(
             output,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

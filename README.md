@@ -515,6 +515,26 @@ Datake scores imported listings from 0–100, sorts the highest matches first,
 and includes the match score and reasons in the API, CLI, frontend, and Excel
 export. Scoring is deterministic and does not automatically submit applications.
 
+Open the frontend **Settings** page to edit job titles, locations, skills,
+keywords, remote preference, minimum match score, and approved source URLs.
+Settings are stored in SQLite and take effect immediately. Source filtering
+can hide listings below the selected match score. Configure `job_search.sources`
+for defaults or initial setup. Nokia Finland
+is included by default:
+
+```json
+{
+  "job_search": {
+    "sources": [
+      "https://jobs.nokia.com/en/sites/CX_1/jobs?location=Finland&locationId=300000000471640&locationLevel=country&mode=location"
+    ]
+  }
+}
+```
+
+Use `datake jobs scrape` or `POST /jobs/scrape` to retrieve the configured
+public listings. The Nokia adapter uses Nokia's public Oracle recruiting API.
+
 Track a listing manually:
 
 ```bash

@@ -61,6 +61,8 @@ class JobPreferences:
     skills: tuple[str, ...]
     keywords: tuple[str, ...]
     remote_only: bool
+    sources: tuple[str, ...] = ()
+    minimum_score: int = 0
 
 
 @dataclass(frozen=True)
@@ -268,6 +270,12 @@ def _load_job_preferences(raw: Any) -> JobPreferences:
         skills=strings("skills"),
         keywords=strings("keywords"),
         remote_only=bool(raw.get("remote_only", False)),
+        sources=tuple(
+            str(source)
+            for source in (raw.get("sources") or ())
+            if isinstance(source, str) and str(source).strip()
+        ),
+        minimum_score=max(0, min(100, int(raw.get("minimum_score", 0)))),
     )
 
 

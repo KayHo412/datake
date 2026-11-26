@@ -48,6 +48,16 @@ type JobListing = {
   match_reasons?: string
 }
 
+type JobPreferences = {
+  titles: string[]
+  locations: string[]
+  skills: string[]
+  keywords: string[]
+  remote_only: boolean
+  sources: string[]
+  minimum_score: number
+}
+
 type Job = {
   job_id: string
   file_id: string
@@ -74,6 +84,16 @@ function App() {
   const [jobFeed, setJobFeed] = useState<File | null>(null)
   const [jobsLoading, setJobsLoading] = useState(false)
   const [jobMessage, setJobMessage] = useState('')
+  const [jobPreferences, setJobPreferences] = useState<JobPreferences>({
+    titles: [],
+    locations: [],
+    skills: [],
+    keywords: [],
+    remote_only: false,
+    sources: [],
+    minimum_score: 0,
+  })
+  const [preferencesLoading, setPreferencesLoading] = useState(false)
   const [message, setMessage] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
 
@@ -110,6 +130,40 @@ function App() {
     }
   }
 
+  const loadJobPreferences = async () => {
+    setPreferencesLoading(true)
+    try {
+      const response = await fetch(`${API_BASE}/jobs/preferences`, { headers: headers() })
+      if (!response.ok) throw new Error(`Request failed (${response.status})`)
+      setJobPreferences(await response.json())
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to load job preferences')
+    } finally {
+      setPreferencesLoading(false)
+    }
+  }
+
+  const saveJobPreferences = async () => {
+    setPreferencesLoading(true)
+    setMessage('')
+    try {
+      const response = await fetch(`${API_BASE}/jobs/preferences`, {
+        method: 'PUT',
+        headers: { ...headers(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(jobPreferences),
+      })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.detail || 'Unable to save preferences')
+      setJobPreferences(payload)
+      setMessage('Job preferences saved')
+      await loadJobs(jobFilter)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to save preferences')
+    } finally {
+      setPreferencesLoading(false)
+    }
+  }
+
   const importJobs = async () => {
     if (!jobFeed) return
     setJobsLoading(true)
@@ -130,6 +184,25 @@ function App() {
       await loadJobs(jobFilter)
     } catch (error) {
       setJobMessage(error instanceof Error ? error.message : 'Unable to import jobs')
+    } finally {
+      setJobsLoading(false)
+    }
+  }
+
+  const scrapeJobs = async () => {
+    setJobsLoading(true)
+    setJobMessage('')
+    try {
+      const response = await fetch(`${API_BASE}/jobs/scrape`, {
+        method: 'POST',
+        headers: headers(),
+      })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.detail || 'Scrape failed')
+      setJobMessage(`Scraped ${payload.scraped} listing(s); imported ${payload.imported} new listing(s)`)
+      await loadJobs(jobFilter)
+    } catch (error) {
+      setJobMessage(error instanceof Error ? error.message : 'Unable to scrape jobs')
     } finally {
       setJobsLoading(false)
     }
@@ -179,6 +252,7 @@ function App() {
     checkHealth()
     loadDashboard()
     loadJobs('all')
+    loadJobPreferences()
   }, [])
 
   useEffect(() => {
@@ -401,6 +475,7 @@ function App() {
                     <Upload size={16} /> Import feed
                   </button>
                 </div>
+                <button className="secondary-button" disabled={jobsLoading} onClick={scrapeJobs}>Scrape configured sources</button>
                 <button className="secondary-button" onClick={exportJobs}><Download size={16} /> Export Excel</button>
               </div>
 
@@ -476,12 +551,30 @@ function App() {
           )}
 
           {page === 'settings' && (
-            <section className="panel settings-panel">
-              <div className="panel-header"><div><h2>API connection</h2><p>Configure access to the Datake backend</p></div></div>
-              <label>API key<input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="Optional — only required when enabled on the server" /></label>
-              {message && <div className="notice success"><CheckCircle2 size={16} /> {message}</div>}
-              <button className="primary-button" onClick={saveApiKey}>Save settings</button>
-            </section>
+            <>
+              <section className="panel settings-panel">
+                <div className="panel-header"><div><h2>API connection</h2><p>Configure access to the Datake backend</p></div></div>
+                <label>API key<input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="Optional — only required when enabled on the server" /></label>
+                <button className="primary-button" onClick={saveApiKey}>Save API key</button>
+              </section>
+
+              <section className="panel settings-panel">
+                <div className="panel-header"><div><h2>Job preferences and sources</h2><p>Control which jobs are shown and which approved sources are scraped</p></div></div>
+                {preferencesLoading ? <div className="empty-state">Loading preferences...</div> : (
+                  <div className="settings-grid">
+                    <label>Job titles (comma separated)<input value={jobPreferences.titles.join(', ')} onChange={(event) => setJobPreferences({...jobPreferences, titles: event.target.value.split(',').map(value => value.trim()).filter(Boolean)})} placeholder="Data Analyst, Python Developer" /></label>
+                    <label>Locations (comma separated)<input value={jobPreferences.locations.join(', ')} onChange={(event) => setJobPreferences({...jobPreferences, locations: event.target.value.split(',').map(value => value.trim()).filter(Boolean)})} placeholder="Finland, Remote" /></label>
+                    <label>Skills (comma separated)<input value={jobPreferences.skills.join(', ')} onChange={(event) => setJobPreferences({...jobPreferences, skills: event.target.value.split(',').map(value => value.trim()).filter(Boolean)})} placeholder="Python, SQL, Pandas" /></label>
+                    <label>Keywords (comma separated)<input value={jobPreferences.keywords.join(', ')} onChange={(event) => setJobPreferences({...jobPreferences, keywords: event.target.value.split(',').map(value => value.trim()).filter(Boolean)})} placeholder="Analytics, Automation" /></label>
+                    <label>Minimum match score<input type="number" min="0" max="100" value={jobPreferences.minimum_score} onChange={(event) => setJobPreferences({...jobPreferences, minimum_score: Math.max(0, Math.min(100, Number(event.target.value) || 0))})} /></label>
+                    <label className="checkbox-label"><input type="checkbox" checked={jobPreferences.remote_only} onChange={(event) => setJobPreferences({...jobPreferences, remote_only: event.target.checked})} /> Remote-only preference</label>
+                    <label>Approved source URLs (one per line)<textarea rows={4} value={jobPreferences.sources.join('\n')} onChange={(event) => setJobPreferences({...jobPreferences, sources: event.target.value.split('\n').map(value => value.trim()).filter(Boolean)})} placeholder="https://jobs.nokia.com/en/sites/CX_1/jobs?location=Finland&amp;locationId=300000000471640" /></label>
+                  </div>
+                )}
+                {message && <div className="notice success"><CheckCircle2 size={16} /> {message}</div>}
+                <button className="primary-button" disabled={preferencesLoading} onClick={saveJobPreferences}>Save job preferences</button>
+              </section>
+            </>
           )}
         </div>
       </main>

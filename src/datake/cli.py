@@ -20,7 +20,11 @@ from datake.connector import (
 )
 from datake.delivery import DeliveryError
 from datake.history import HistorySummary, ProcessingHistory, ProcessingRun
-from datake.job_search import JobSearchStore, read_job_feed
+from datake.job_search import (
+    JobSearchStore,
+    read_job_feed,
+    scrape_configured_sources,
+)
 from datake.jobs import JobStore, run_job, watch_job
 from datake.main import (
     clean_tabular_file,
@@ -187,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
         "jobs", help="Import and track approved job listings"
     )
     jobs_parser.add_argument(
-        "action", choices=("import", "list", "update", "export")
+        "action", choices=("import", "list", "update", "export", "scrape")
     )
     jobs_parser.add_argument("value", nargs="?")
     jobs_parser.add_argument("--status", default=None)
@@ -608,10 +612,19 @@ def main(argv: list[str] | None = None) -> int:
                     parser.error("jobs import requires a local feed path")
                 count = store.import_listings(read_job_feed(Path(args.value)))
                 print(f"Imported {count} new listing(s).")
+            elif args.action == "scrape":
+                preferences = store.get_preferences(settings.job_preferences)
+                listings = scrape_configured_sources(preferences)
+                count = store.import_listings(listings)
+                print(
+                    f"Scraped {len(listings)} listing(s); "
+                    f"imported {count} new listing(s)."
+                )
             elif args.action == "list":
+                preferences = store.get_preferences(settings.job_preferences)
                 for listing in store.list_listings(
                     status=args.status,
-                    preferences=settings.job_preferences,
+                    preferences=preferences,
                 ):
                     print(
                         f"{listing['listing_id']} {listing['status'].upper()} "
@@ -629,9 +642,10 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 if not args.output:
                     parser.error("jobs export requires --output")
+                preferences = store.get_preferences(settings.job_preferences)
                 exported = store.export_excel(
                     args.output,
-                    preferences=settings.job_preferences,
+                    preferences=preferences,
                 )
                 print(f"Exported: {exported}")
             return 0

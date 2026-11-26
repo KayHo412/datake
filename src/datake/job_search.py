@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
+import ssl
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import Request, urlopen
 
+import certifi
 import pandas as pd
 
 from datake.config import JobPreferences
@@ -131,6 +136,64 @@ class JobSearchStore:
                     "ALTER TABLE job_listings "
                     "ADD COLUMN description TEXT NOT NULL DEFAULT ''"
                 )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS job_preferences (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    preferences TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+
+    def get_preferences(self, fallback: JobPreferences) -> JobPreferences:
+        with sqlite3.connect(self.database) as connection:
+            row = connection.execute(
+                "SELECT preferences FROM job_preferences WHERE id = 1"
+            ).fetchone()
+        if not row:
+            return fallback
+        try:
+            payload = json.loads(row[0])
+        except json.JSONDecodeError:
+            return fallback
+        return JobPreferences(
+            titles=tuple(str(value).lower() for value in payload.get("titles", [])),
+            locations=tuple(
+                str(value).lower() for value in payload.get("locations", [])
+            ),
+            skills=tuple(str(value).lower() for value in payload.get("skills", [])),
+            keywords=tuple(str(value).lower() for value in payload.get("keywords", [])),
+            remote_only=bool(payload.get("remote_only", False)),
+            sources=tuple(
+                str(value).strip()
+                for value in payload.get("sources", [])
+                if str(value).strip()
+            ),
+            minimum_score=max(0, min(100, int(payload.get("minimum_score", 0)))),
+        )
+
+    def save_preferences(self, preferences: JobPreferences) -> None:
+        payload = {
+            "titles": list(preferences.titles),
+            "locations": list(preferences.locations),
+            "skills": list(preferences.skills),
+            "keywords": list(preferences.keywords),
+            "remote_only": preferences.remote_only,
+            "sources": list(preferences.sources),
+            "minimum_score": preferences.minimum_score,
+        }
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                """
+                INSERT INTO job_preferences (id, preferences)
+                VALUES (1, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    preferences = excluded.preferences,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (json.dumps(payload),),
+            )
 
     def import_listings(self, listings: list[JobListing]) -> int:
         """Insert new listings and update duplicate metadata without duplication."""
@@ -197,6 +260,11 @@ class JobSearchStore:
         listings = [dict(zip(names, row, strict=True)) for row in rows]
         if preferences is not None:
             listings = [score_listing(listing, preferences) for listing in listings]
+            listings = [
+                listing
+                for listing in listings
+                if listing["match_score"] >= preferences.minimum_score
+            ]
             listings.sort(key=lambda item: item["match_score"], reverse=True)
         return listings
 
@@ -248,6 +316,77 @@ class JobSearchStore:
             frame.to_excel(writer, sheet_name="Job matches", index=False)
             summary.to_excel(writer, sheet_name="Summary", index=False)
         return output
+
+
+def scrape_nokia_jobs(source_url: str, limit: int = 100) -> list[JobListing]:
+    """Scrape public Nokia requisitions through their Oracle public API."""
+    parsed = urlparse(source_url)
+    if parsed.scheme != "https" or parsed.hostname != "jobs.nokia.com":
+        raise ValueError("Nokia source must use HTTPS on jobs.nokia.com")
+
+    query = parse_qs(parsed.query)
+    location_id = query.get("locationId", ["300000000471640"])[0]
+    api = (
+        "https://fa-evmr-saasfaprod1.fa.ocs.oraclecloud.com/hcmRestApi/"
+        "resources/latest/recruitingCEJobRequisitions"
+    )
+    params = {
+        "onlyData": "true",
+        "expand": (
+            "requisitionList.workLocation,requisitionList.otherWorkLocations,"
+            "requisitionList.secondaryLocations,flexFieldsFacet.values,"
+            "requisitionList.requisitionFlexFields"
+        ),
+        "finder": (
+            "findReqs;siteNumber=CX_1,"
+            "facetsList=WORK_LOCATIONS;WORKPLACE_TYPES;TITLES;CATEGORIES;"
+            "ORGANIZATIONS;POSTING_DATES;FLEX_FIELDS;LOCATIONS,"
+            f"limit={limit},locationId={location_id},"
+            "sortBy=POSTING_DATES_DESC"
+        ),
+    }
+    request = Request(
+        f"{api}?{urlencode(params)}",
+        headers={"Accept": "application/json"},
+    )
+    ssl_context = ssl.create_default_context(cafile=certifi.where())
+    with urlopen(request, timeout=20, context=ssl_context) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+
+    items = payload.get("items") or []
+    listings: list[JobListing] = []
+    for item in items:
+        for requisition in item.get("requisitionList") or []:
+            requisition_id = str(requisition.get("Id") or "")
+            title = str(requisition.get("Title") or "")
+            if not requisition_id or not title:
+                continue
+            location = str(requisition.get("PrimaryLocation") or "Finland")
+            workplace = str(requisition.get("WorkplaceType") or "")
+            description = str(requisition.get("ShortDescriptionStr") or "")
+            listings.append(
+                JobListing(
+                    title=title,
+                    company="Nokia",
+                    location=location,
+                    url=f"https://jobs.nokia.com/en/sites/CX_1/job/{requisition_id}/",
+                    remote=workplace,
+                    salary="",
+                    posted_at=str(requisition.get("PostedDate") or ""),
+                    skills="",
+                    description=description,
+                )
+            )
+    return listings
+
+
+def scrape_configured_sources(preferences: JobPreferences) -> list[JobListing]:
+    """Scrape all recognized public sources configured by the user."""
+    listings: list[JobListing] = []
+    for source in preferences.sources:
+        if urlparse(source).hostname == "jobs.nokia.com":
+            listings.extend(scrape_nokia_jobs(source))
+    return listings
 
 
 def read_job_feed(path: Path) -> list[JobListing]:
