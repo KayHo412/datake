@@ -400,17 +400,21 @@ def test_discover_career_sources_falls_back_to_official_site() -> None:
 
     responses = [
         FakeResponse(b"<html>anomaly detected</html>"),
-        FakeResponse(b'{"search":[{"id":"Q123","label":"Example Corp"}]}'),
         FakeResponse(
-            b'{"entities":{"Q123":{"claims":{"P856":[{"mainsnak":{"datavalue":'
-            b'{"value":"https://example.com"}}}]}}}}'
-        ),
-        FakeResponse(
-            b'<html><a href="/careers">Careers at Example Corp</a></html>'
+            b'{"results":{"bindings":[{"website":{"value":'
+            b'"https://example.com"}}]}}'
         ),
     ]
 
-    with patch("datake.job_search.urlopen", side_effect=responses):
+    with (
+        patch("datake.job_search.urlopen", side_effect=responses),
+        patch(
+            "datake.job_search._read_public_career_page",
+            return_value=(
+                b'<html><a href="/careers">Careers at Example Corp</a></html>'
+            ),
+        ),
+    ):
         results = discover_career_sources("Example Corp")
 
     assert results == [

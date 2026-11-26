@@ -11,6 +11,7 @@ import {
   Plus,
   Search,
   Settings,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react'
@@ -130,6 +131,13 @@ function App() {
   const [uploading, setUploading] = useState(false)
   const [job, setJob] = useState<Job | null>(null)
   const [listings, setListings] = useState<JobListing[]>([])
+  const [swipedListing, setSwipedListing] = useState({ id: '', offset: 0, dragging: false })
+  const listingSwipeStart = useRef<{
+    listingId: string
+    x: number
+    y: number
+    offset: number
+  } | null>(null)
   const [jobFilter, setJobFilter] = useState('all')
   const [jobFeed, setJobFeed] = useState<File | null>(null)
   const [jobsLoading, setJobsLoading] = useState(false)
@@ -400,6 +408,28 @@ function App() {
       await loadJobs(jobFilter)
     } catch (error) {
       setJobMessage(error instanceof Error ? error.message : 'Unable to update listing')
+    }
+  }
+
+  const removeListing = async (listingId: string) => {
+    const listing = listings.find(item => item.listing_id === listingId)
+    if (!listing) return
+
+    setJobsLoading(true)
+    setJobMessage('')
+    try {
+      const response = await fetch(
+        `${API_BASE}/jobs/listings/${encodeURIComponent(listingId)}`,
+        { method: 'DELETE', headers: headers() },
+      )
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.detail || 'Unable to remove listing')
+      await loadJobs(jobFilter)
+      setJobMessage(`Removed "${listing.title}" from your list`)
+    } catch (error) {
+      setJobMessage(error instanceof Error ? error.message : 'Unable to remove listing')
+    } finally {
+      setJobsLoading(false)
     }
   }
 
@@ -722,51 +752,151 @@ function App() {
               </div>
 
               <section className="panel">
-                <div className="panel-header"><div><h2>Job listings</h2><p>{listings.length} listing(s)</p></div></div>
-                <div className="table-wrap">
-                  <table className="jobs-table">
-                    <thead><tr><th>Position</th><th>Match</th><th>Company</th><th>Location</th><th>Status</th><th>Notes</th><th>Link</th></tr></thead>
-                    <tbody>
-                      {jobsLoading ? (
-                        <tr><td colSpan={7} className="empty">Loading listings...</td></tr>
-                      ) : listings.map((listing) => (
-                        <tr key={listing.listing_id}>
-                          <td><strong>{listing.title}</strong><span className="table-secondary">{listing.posted_at || 'Date not provided'}</span></td>
-                          <td><strong>{listing.match_score ?? 0}%</strong><span className="table-secondary">{listing.match_reasons || 'No preference match'}</span></td>
-                          <td>{listing.company || '—'}<span className="table-secondary">{listing.remote ? `Remote: ${listing.remote}` : ''}</span></td>
-                          <td>{listing.location || '—'}<span className="table-secondary">{listing.salary || ''}</span></td>
-                          <td>
-                            <select
-                              className="row-status"
-                              value={listing.status}
-                              onChange={(event) => updateListing(listing.listing_id, event.target.value, listing.notes)}
-                            >
-                              <option value="new">New</option>
-                              <option value="reviewed">Reviewed</option>
-                              <option value="applied">Applied</option>
-                              <option value="interview">Interview</option>
-                              <option value="rejected">Rejected</option>
-                            </select>
-                          </td>
-                          <td>
-                            <input
-                              className="notes-input"
-                              defaultValue={listing.notes}
-                              aria-label={`Notes for ${listing.title}`}
-                              onBlur={(event) => {
-                                if (event.target.value !== listing.notes) {
-                                  updateListing(listing.listing_id, listing.status, event.target.value)
-                                }
-                              }}
-                            />
-                          </td>
-                          <td>{listing.url ? <a className="job-link" href={listing.url} target="_blank" rel="noreferrer">Open</a> : 'Manual'}</td>
-                        </tr>
-                      ))}
-                      {!jobsLoading && !listings.length && <tr><td colSpan={7} className="empty">No job listings found</td></tr>}
-                    </tbody>
-                  </table>
-                </div>
+                <div className="panel-header"><div><h2>Job listings</h2><p>{listings.length} listing(s) · Swipe right to reveal delete</p></div></div>
+                {jobsLoading ? (
+                  <div className="empty">Loading listings...</div>
+                ) : listings.length ? (
+                  <div className="job-list">
+                    {listings.map((listing) => {
+                      const offset = swipedListing.id === listing.listing_id ? swipedListing.offset : 0
+                      return (
+                        <div className="job-swipe-card" key={listing.listing_id}>
+                          <button
+                            className="job-swipe-delete"
+                            type="button"
+                            aria-label={`Remove ${listing.title} at ${listing.company}`}
+                            onClick={() => void removeListing(listing.listing_id)}
+                          >
+                            <Trash2 size={20} />
+                            <span>Delete</span>
+                          </button>
+                          <div
+                            className="job-swipe-content"
+                            style={{
+                              transform: `translateX(${offset}px)`,
+                              transition: swipedListing.id === listing.listing_id && swipedListing.dragging
+                                ? 'none'
+                                : 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+                            }}
+                            onPointerDown={(event) => {
+                              if (
+                                event.target instanceof Element
+                                && event.target.closest('input, button, select, textarea, a')
+                              ) {
+                                listingSwipeStart.current = null
+                                return
+                              }
+                              listingSwipeStart.current = {
+                                listingId: listing.listing_id,
+                                x: event.clientX,
+                                y: event.clientY,
+                                offset,
+                              }
+                              event.currentTarget.setPointerCapture(event.pointerId)
+                            }}
+                            onPointerMove={(event) => {
+                              const start = listingSwipeStart.current
+                              if (!start || start.listingId !== listing.listing_id) return
+                              const deltaX = event.clientX - start.x
+                              const deltaY = event.clientY - start.y
+                              if (Math.abs(deltaY) > 24 && Math.abs(deltaY) > Math.abs(deltaX)) {
+                                listingSwipeStart.current = null
+                                setSwipedListing({
+                                  id: listing.listing_id,
+                                  offset: start.offset >= 46 ? 92 : 0,
+                                  dragging: false,
+                                })
+                                return
+                              }
+                              const nextOffset = Math.max(0, Math.min(92, start.offset + deltaX))
+                              setSwipedListing({ id: listing.listing_id, offset: nextOffset, dragging: true })
+                            }}
+                            onPointerUp={() => {
+                              const start = listingSwipeStart.current
+                              listingSwipeStart.current = null
+                              if (start?.listingId !== listing.listing_id) return
+                              const currentOffset = swipedListing.id === listing.listing_id
+                                ? swipedListing.offset
+                                : start.offset
+                              setSwipedListing({
+                                id: listing.listing_id,
+                                offset: currentOffset >= 46 ? 92 : 0,
+                                dragging: false,
+                              })
+                            }}
+                            onPointerCancel={() => {
+                              const start = listingSwipeStart.current
+                              listingSwipeStart.current = null
+                              setSwipedListing({
+                                id: listing.listing_id,
+                                offset: start?.listingId === listing.listing_id && start.offset >= 46
+                                  ? 92
+                                  : 0,
+                                dragging: false,
+                              })
+                            }}
+                          >
+                            <div className="job-swipe-grid">
+                              <div className="job-card-position">
+                                <span className="job-card-label">Position</span>
+                                <strong>{listing.title}</strong>
+                                <span className="table-secondary">{listing.posted_at || 'Date not provided'}</span>
+                              </div>
+                              <div>
+                                <span className="job-card-label">Match</span>
+                                <strong>{listing.match_score ?? 0}%</strong>
+                                <span className="table-secondary">{listing.match_reasons || 'No preference match'}</span>
+                              </div>
+                              <div>
+                                <span className="job-card-label">Company</span>
+                                <strong>{listing.company || '—'}</strong>
+                                {listing.remote && <span className="table-secondary">Remote: {listing.remote}</span>}
+                              </div>
+                              <div>
+                                <span className="job-card-label">Location</span>
+                                <strong>{listing.location || '—'}</strong>
+                                {listing.salary && <span className="table-secondary">{listing.salary}</span>}
+                              </div>
+                              <label className="job-card-field">
+                                <span className="job-card-label">Status</span>
+                                <select
+                                  className="row-status"
+                                  value={listing.status}
+                                  onChange={(event) => updateListing(listing.listing_id, event.target.value, listing.notes)}
+                                >
+                                  <option value="new">New</option>
+                                  <option value="reviewed">Reviewed</option>
+                                  <option value="applied">Applied</option>
+                                  <option value="interview">Interview</option>
+                                  <option value="rejected">Rejected</option>
+                                </select>
+                              </label>
+                              <label className="job-card-field">
+                                <span className="job-card-label">Notes</span>
+                                <input
+                                  className="notes-input"
+                                  defaultValue={listing.notes}
+                                  aria-label={`Notes for ${listing.title}`}
+                                  onBlur={(event) => {
+                                    if (event.target.value !== listing.notes) {
+                                      updateListing(listing.listing_id, listing.status, event.target.value)
+                                    }
+                                  }}
+                                />
+                              </label>
+                              <div>
+                                <span className="job-card-label">Link</span>
+                                {listing.url ? <a className="job-link" href={listing.url} target="_blank" rel="noreferrer">Open</a> : <span>Manual</span>}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <div className="empty">No job listings found</div>
+                )}
               </section>
             </>
           )}
@@ -792,7 +922,7 @@ function App() {
                     <label>Minimum match score<input type="number" min="0" max="100" value={jobPreferences.minimum_score} onChange={(event) => setJobPreferences({...jobPreferences, minimum_score: Math.max(0, Math.min(100, Number(event.target.value) || 0))})} /></label>
                     <label className="checkbox-label"><input type="checkbox" checked={jobPreferences.remote_only} onChange={(event) => setJobPreferences({...jobPreferences, remote_only: event.target.checked})} /> Remote-only preference</label>
                     <div className="source-discovery">
-                      <label htmlFor="company-career-search">Find a company careers page</label>
+                      <label htmlFor="company-career-search">Find a company careers page (Beta)</label>
                       <div className="source-search-controls">
                         <input
                           id="company-career-search"
@@ -848,7 +978,7 @@ function App() {
                         </>
                       )}
                     </div>
-                    <label>Approved source URLs (one per line)<textarea rows={4} value={sourcesInput} onChange={(event) => setSourcesInput(event.target.value)} placeholder="https://jobs.nokia.com/en/sites/CX_1/jobs?location=Finland&locationId=300000000471640" /></label>
+                    <label>Approved source URLs (one per line)<textarea rows={4} value={sourcesInput} onChange={(event) => setSourcesInput(event.target.value)} placeholder="https://jobs.nokia.com/en/" /></label>
                   </div>
                 )}
                 {message && <div className="notice success"><CheckCircle2 size={16} /> {message}</div>}

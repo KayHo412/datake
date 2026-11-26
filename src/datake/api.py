@@ -448,6 +448,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Listing not found")
         return listing
 
+    @app.delete("/jobs/listings/{listing_id}")
+    def delete_job_listing(listing_id: str, request: Request) -> dict[str, str]:
+        require_api_key(request)
+        try:
+            JobSearchStore(runtime.history_db).delete_listing(listing_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"listing_id": listing_id, "status": "deleted"}
+
     @app.post("/jobs/scrape")
     def scrape_job_listings(request: Request) -> dict[str, object]:
         require_api_key(request)

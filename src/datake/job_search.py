@@ -432,50 +432,27 @@ def _discover_careers_from_wikidata(
     """Find a company's official website, then inspect its homepage links."""
     ssl_context = ssl.create_default_context(cafile=certifi.where())
     headers = {"User-Agent": "Datake/0.1 (public career page discovery)"}
-    search_url = "https://www.wikidata.org/w/api.php?" + urlencode(
-        {
-            "action": "wbsearchentities",
-            "search": company,
-            "language": "en",
-            "format": "json",
-            "limit": 5,
-        }
+    search_query = (
+        "PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n"
+        "PREFIX wdt: <http://www.wikidata.org/prop/direct/>\n"
+        "SELECT ?website WHERE {\n"
+        f"  ?entity rdfs:label {json.dumps(company)}@en; wdt:P856 ?website.\n"
+        "} LIMIT 5"
+    )
+    search_url = "https://query.wikidata.org/sparql?" + urlencode(
+        {"query": search_query, "format": "json"}
     )
     with urlopen(
         Request(search_url, headers=headers), timeout=8, context=ssl_context
     ) as response:
         search_document = response.read(256 * 1024 + 1)
     if len(search_document) > 256 * 1024:
-        raise ValueError("Company search response exceeded the size limit")
-    search_results = json.loads(search_document).get("search", [])
-    exact_matches = [
-        item
-        for item in search_results
-        if item.get("label", "").casefold() == company.casefold()
-        and re.fullmatch(r"Q\d+", item.get("id", ""))
-    ]
-    if not exact_matches:
-        return []
-
-    entity_id = exact_matches[0]["id"]
-    entity_url = "https://www.wikidata.org/w/api.php?" + urlencode(
-        {
-            "action": "wbgetentities",
-            "ids": entity_id,
-            "props": "claims",
-            "format": "json",
-        }
-    )
-    with urlopen(
-        Request(entity_url, headers=headers), timeout=8, context=ssl_context
-    ) as response:
-        entity_document = response.read(256 * 1024 + 1)
-    if len(entity_document) > 256 * 1024:
-        raise ValueError("Company details response exceeded the size limit")
-    entity = json.loads(entity_document).get("entities", {}).get(entity_id, {})
+        raise ValueError("Company website lookup response exceeded the size limit")
     website_values = [
-        claim.get("mainsnak", {}).get("datavalue", {}).get("value", "")
-        for claim in entity.get("claims", {}).get("P856", [])
+        item.get("website", {}).get("value", "")
+        for item in json.loads(search_document)
+        .get("results", {})
+        .get("bindings", [])
     ]
     website = next(
         (
@@ -490,12 +467,7 @@ def _discover_careers_from_wikidata(
     if not website:
         return []
 
-    with urlopen(
-        Request(website, headers=headers), timeout=8, context=ssl_context
-    ) as response:
-        homepage = response.read(512 * 1024 + 1)
-    if len(homepage) > 512 * 1024:
-        raise ValueError("Company homepage exceeded the size limit")
+    homepage = _read_public_career_page(website, 512 * 1024)
 
     parser = _CareerLinkParser()
     parser.feed(homepage.decode("utf-8", errors="replace"))
@@ -959,6 +931,16 @@ class JobSearchStore:
             cursor = connection.execute(
                 f"UPDATE job_listings SET {', '.join(updates)} WHERE listing_id = ?",
                 values,
+            )
+        if cursor.rowcount == 0:
+            raise ValueError(f"Unknown listing: {listing_id}")
+
+    def delete_listing(self, listing_id: str) -> None:
+        """Permanently remove one saved job listing."""
+        with sqlite3.connect(self.database) as connection:
+            cursor = connection.execute(
+                "DELETE FROM job_listings WHERE listing_id = ?",
+                (listing_id,),
             )
         if cursor.rowcount == 0:
             raise ValueError(f"Unknown listing: {listing_id}")

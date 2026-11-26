@@ -187,6 +187,26 @@ def test_manual_job_api_validates_required_fields_and_url(tmp_path: Path) -> Non
     assert invalid_url.status_code == 422
 
 
+def test_delete_job_listing_removes_it_and_rejects_unknown_listing(
+    tmp_path: Path,
+) -> None:
+    client = TestClient(create_app(load_settings(write_settings(tmp_path))))
+    created = client.post(
+        "/jobs/listings",
+        json={"title": "Data Analyst", "company": "Example"},
+    )
+    listing_id = created.json()["listing"]["listing_id"]
+
+    deleted = client.delete(f"/jobs/listings/{listing_id}")
+
+    assert deleted.status_code == 200
+    assert deleted.json() == {"listing_id": listing_id, "status": "deleted"}
+    assert client.get("/jobs/listings").json()["listings"] == []
+
+    missing = client.delete(f"/jobs/listings/{listing_id}")
+    assert missing.status_code == 404
+
+
 def test_job_preferences_api(tmp_path: Path) -> None:
     settings = load_settings(write_settings(tmp_path))
     client = TestClient(create_app(settings))
