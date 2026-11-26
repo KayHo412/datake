@@ -125,6 +125,7 @@ function App() {
   const [dashboardError, setDashboardError] = useState('')
   const [apiKey, setApiKey] = useState(localStorage.getItem('datake_api_key') || '')
   const [health, setHealth] = useState<'checking' | 'online' | 'offline'>('checking')
+  const [fileMessage, setFileMessage] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
   const [job, setJob] = useState<Job | null>(null)
@@ -457,7 +458,7 @@ function App() {
   const uploadAndProcess = async () => {
     if (!file) return
     setUploading(true)
-    setMessage('')
+    setFileMessage('')
     setJob(null)
     try {
       const form = new FormData()
@@ -480,7 +481,7 @@ function App() {
       setFile(null)
       if (fileInput.current) fileInput.current.value = ''
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Unable to process file')
+      setFileMessage(error instanceof Error ? error.message : 'Unable to process file')
     } finally {
       setUploading(false)
     }
@@ -490,7 +491,7 @@ function App() {
     if (!job) return
     const response = await fetch(`${API_BASE}/files/${job.file_id}/download`, { headers: headers() })
     if (!response.ok) {
-      setMessage('The processed file is not available yet.')
+      setFileMessage('The processed file is not available yet.')
       return
     }
     const blob = await response.blob()
@@ -506,7 +507,7 @@ function App() {
     if (!job) return
     const response = await fetch(`${API_BASE}/jobs/${job.job_id}/report`, { headers: headers() })
     if (!response.ok) {
-      setMessage('The report is not available.')
+      setFileMessage('The report is not available.')
       return
     }
     const report = await response.json()
@@ -607,7 +608,7 @@ function App() {
                   <span>{file ? `${(file.size / 1024).toFixed(1)} KB` : 'Maximum size 50 MB'}</span>
                 </div>
                 {file && <button className="text-button remove" onClick={() => setFile(null)}><X size={15} /> Remove file</button>}
-                {message && <div className="notice error"><AlertCircle size={16} /> {message}</div>}
+                {fileMessage && <div className="notice error"><AlertCircle size={16} /> {fileMessage}</div>}
                 <button className="primary-button" disabled={!file || uploading} onClick={uploadAndProcess}>
                   {uploading ? <LoaderCircle className="spin" size={17} /> : <Upload size={17} />}
                   {uploading ? 'Uploading' : 'Process file'}
@@ -615,9 +616,9 @@ function App() {
               </section>
 
               <section className="panel job-panel">
-                <div className="panel-header"><div><h2>Processing status</h2><p>Current job</p></div></div>
+                <div className="panel-header"><div><h2>Processing status</h2><p>Latest file task</p></div></div>
                 {!job ? (
-                  <div className="empty-state"><FileSpreadsheet size={26} /><span>No active job</span></div>
+                  <div className="empty-state"><FileSpreadsheet size={26} /><span>No file task yet</span></div>
                 ) : (
                   <div className="job-status">
                     <div className="job-title"><strong>{job.filename}</strong><span className={`status ${job.status}`}>{job.status}</span></div>
