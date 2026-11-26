@@ -661,6 +661,11 @@ def _media_type(path: Path) -> str:
 
 app = create_app()
 
-frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+frontend_dist = Path(
+    os.getenv(
+        "DATAKE_FRONTEND_DIST",
+        str(Path(__file__).resolve().parents[2] / "frontend" / "dist"),
+    )
+)
 if frontend_dist.is_dir():
     app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")

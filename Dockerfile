@@ -16,5 +16,6 @@ RUN pip install --no-cache-dir .
 COPY --from=frontend-build /frontend/dist ./frontend/dist
 
 ENV PYTHONUNBUFFERED=1
+ENV DATAKE_FRONTEND_DIST=/app/frontend/dist
 
 CMD ["sh", "-c", "uvicorn datake.api:app --host 0.0.0.0 --port ${PORT:-8000}"]
