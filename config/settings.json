@@ -37,6 +37,7 @@
   },
   "job_search": {
     "titles": [],
+    "title_match_mode": "similar",
     "locations": [],
     "skills": [],
     "keywords": [],

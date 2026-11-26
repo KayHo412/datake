@@ -50,12 +50,20 @@ type JobListing = {
 
 type JobPreferences = {
   titles: string[]
+  title_match_mode: 'exact' | 'similar'
   locations: string[]
   skills: string[]
   keywords: string[]
   remote_only: boolean
   sources: string[]
   minimum_score: number
+}
+
+type CareerSourceResult = {
+  title: string
+  url: string
+  snippet: string
+  scraping_supported: boolean
 }
 
 type Job = {
@@ -68,6 +76,22 @@ type Job = {
   rejected_rows?: number
   report_available?: boolean
   error?: string
+}
+
+async function requestCareerSources(
+  company: string,
+  apiKey: string,
+  signal?: AbortSignal,
+): Promise<CareerSourceResult[]> {
+  const requestHeaders: HeadersInit = {}
+  if (apiKey) requestHeaders['X-API-Key'] = apiKey
+  const response = await fetch(
+    `${API_BASE}/jobs/sources/discover?company=${encodeURIComponent(company)}`,
+    { headers: requestHeaders, signal },
+  )
+  const payload = await response.json()
+  if (!response.ok) throw new Error(payload.detail || 'Unable to search careers pages')
+  return payload.results || []
 }
 
 function App() {
@@ -86,6 +110,7 @@ function App() {
   const [jobMessage, setJobMessage] = useState('')
   const [jobPreferences, setJobPreferences] = useState<JobPreferences>({
     titles: [],
+    title_match_mode: 'similar',
     locations: [],
     skills: [],
     keywords: [],
@@ -93,9 +118,19 @@ function App() {
     sources: [],
     minimum_score: 0,
   })
+  const [titleInput, setTitleInput] = useState('')
+  const [locationInput, setLocationInput] = useState('')
+  const [skillsInput, setSkillsInput] = useState('')
+  const [keywordsInput, setKeywordsInput] = useState('')
+  const [sourcesInput, setSourcesInput] = useState('')
+  const [companySearch, setCompanySearch] = useState('')
+  const [sourceResults, setSourceResults] = useState<CareerSourceResult[]>([])
+  const [sourceSearchLoading, setSourceSearchLoading] = useState(false)
+  const [sourceSearchError, setSourceSearchError] = useState('')
   const [preferencesLoading, setPreferencesLoading] = useState(false)
   const [message, setMessage] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
+  const sourceSearchController = useRef<AbortController | null>(null)
 
   const headers = (): HeadersInit => {
     const value: HeadersInit = {}
@@ -135,7 +170,13 @@ function App() {
     try {
       const response = await fetch(`${API_BASE}/jobs/preferences`, { headers: headers() })
       if (!response.ok) throw new Error(`Request failed (${response.status})`)
-      setJobPreferences(await response.json())
+      const preferences: JobPreferences = await response.json()
+      setJobPreferences(preferences)
+      setTitleInput(preferences.titles.join(', '))
+      setLocationInput(preferences.locations.join(', '))
+      setSkillsInput(preferences.skills.join(', '))
+      setKeywordsInput(preferences.keywords.join(', '))
+      setSourcesInput(preferences.sources.join('\n'))
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Unable to load job preferences')
     } finally {
@@ -150,17 +191,97 @@ function App() {
       const response = await fetch(`${API_BASE}/jobs/preferences`, {
         method: 'PUT',
         headers: { ...headers(), 'Content-Type': 'application/json' },
-        body: JSON.stringify(jobPreferences),
+        body: JSON.stringify({
+          ...jobPreferences,
+          titles: titleInput.split(',').map(value => value.trim()).filter(Boolean),
+          locations: locationInput.split(',').map(value => value.trim()).filter(Boolean),
+          skills: skillsInput.split(',').map(value => value.trim()).filter(Boolean),
+          keywords: keywordsInput.split(',').map(value => value.trim()).filter(Boolean),
+          sources: sourcesInput.split('\n').map(value => value.trim()).filter(Boolean),
+        }),
       })
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.detail || 'Unable to save preferences')
       setJobPreferences(payload)
+      setTitleInput(payload.titles.join(', '))
+      setLocationInput(payload.locations.join(', '))
+      setSkillsInput(payload.skills.join(', '))
+      setKeywordsInput(payload.keywords.join(', '))
+      setSourcesInput(payload.sources.join('\n'))
       setMessage('Job preferences saved')
       await loadJobs(jobFilter)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Unable to save preferences')
     } finally {
       setPreferencesLoading(false)
+    }
+  }
+
+  const discoverSources = async () => {
+    const company = companySearch.trim()
+    if (!company) {
+      setSourceSearchError('Enter a company name first')
+      return
+    }
+    sourceSearchController.current?.abort()
+    const controller = new AbortController()
+    sourceSearchController.current = controller
+    setSourceSearchLoading(true)
+    setSourceSearchError('')
+    setSourceResults([])
+    try {
+      const results = await requestCareerSources(company, apiKey, controller.signal)
+      setSourceResults(results)
+      if (!results.length) setSourceSearchError('No career pages found')
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setSourceSearchError(error instanceof Error ? error.message : 'Unable to search careers pages')
+      }
+    } finally {
+      if (!controller.signal.aborted) setSourceSearchLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    const company = companySearch.trim()
+    sourceSearchController.current?.abort()
+    setSourceSearchLoading(false)
+    if (company.length < 2) {
+      setSourceResults([])
+      setSourceSearchError('')
+      return
+    }
+
+    const controller = new AbortController()
+    sourceSearchController.current = controller
+    setSourceResults([])
+    setSourceSearchError('')
+    const timer = window.setTimeout(async () => {
+      setSourceSearchLoading(true)
+      try {
+        const results = await requestCareerSources(company, apiKey, controller.signal)
+        if (controller.signal.aborted) return
+        setSourceResults(results)
+        if (!results.length) setSourceSearchError('No career pages found')
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setSourceSearchError(error instanceof Error ? error.message : 'Unable to search careers pages')
+        }
+      } finally {
+        if (!controller.signal.aborted) setSourceSearchLoading(false)
+      }
+    }, 450)
+
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [companySearch, apiKey])
+
+  const addDiscoveredSource = (url: string) => {
+    const current = sourcesInput.split('\n').map(value => value.trim()).filter(Boolean)
+    if (!current.includes(url)) {
+      setSourcesInput([...current, url].join('\n'))
     }
   }
 
@@ -562,13 +683,72 @@ function App() {
                 <div className="panel-header"><div><h2>Job preferences and sources</h2><p>Control which jobs are shown and which approved sources are scraped</p></div></div>
                 {preferencesLoading ? <div className="empty-state">Loading preferences...</div> : (
                   <div className="settings-grid">
-                    <label>Job titles (comma separated)<input value={jobPreferences.titles.join(', ')} onChange={(event) => setJobPreferences({...jobPreferences, titles: event.target.value.split(',').map(value => value.trim()).filter(Boolean)})} placeholder="Data Analyst, Python Developer" /></label>
-                    <label>Locations (comma separated)<input value={jobPreferences.locations.join(', ')} onChange={(event) => setJobPreferences({...jobPreferences, locations: event.target.value.split(',').map(value => value.trim()).filter(Boolean)})} placeholder="Finland, Remote" /></label>
-                    <label>Skills (comma separated)<input value={jobPreferences.skills.join(', ')} onChange={(event) => setJobPreferences({...jobPreferences, skills: event.target.value.split(',').map(value => value.trim()).filter(Boolean)})} placeholder="Python, SQL, Pandas" /></label>
-                    <label>Keywords (comma separated)<input value={jobPreferences.keywords.join(', ')} onChange={(event) => setJobPreferences({...jobPreferences, keywords: event.target.value.split(',').map(value => value.trim()).filter(Boolean)})} placeholder="Analytics, Automation" /></label>
+                    <label>Job titles (comma separated)<input value={titleInput} onChange={(event) => setTitleInput(event.target.value)} placeholder="Data Analyst, Python Developer" /></label>
+                    <label className="checkbox-label"><input type="checkbox" checked={jobPreferences.title_match_mode === 'exact'} onChange={(event) => setJobPreferences({...jobPreferences, title_match_mode: event.target.checked ? 'exact' : 'similar'})} /> Exact title matching</label>
+                    <p className="settings-help">Exact matches the full title phrase, ignoring capitalization. Similar matches every title word, allowing word order, plurals, and close spelling differences. Title matching only checks job titles.</p>
+                    <label>Locations (comma separated)<input value={locationInput} onChange={(event) => setLocationInput(event.target.value)} placeholder="Finland, Remote" /></label>
+                    <label>Skills (comma separated)<input value={skillsInput} onChange={(event) => setSkillsInput(event.target.value)} placeholder="Python, SQL, Pandas" /></label>
+                    <label>Keywords (comma separated)<input value={keywordsInput} onChange={(event) => setKeywordsInput(event.target.value)} placeholder="Analytics, Automation" /></label>
                     <label>Minimum match score<input type="number" min="0" max="100" value={jobPreferences.minimum_score} onChange={(event) => setJobPreferences({...jobPreferences, minimum_score: Math.max(0, Math.min(100, Number(event.target.value) || 0))})} /></label>
                     <label className="checkbox-label"><input type="checkbox" checked={jobPreferences.remote_only} onChange={(event) => setJobPreferences({...jobPreferences, remote_only: event.target.checked})} /> Remote-only preference</label>
-                    <label>Approved source URLs (one per line)<textarea rows={4} value={jobPreferences.sources.join('\n')} onChange={(event) => setJobPreferences({...jobPreferences, sources: event.target.value.split('\n').map(value => value.trim()).filter(Boolean)})} placeholder="https://jobs.nokia.com/en/sites/CX_1/jobs?location=Finland&amp;locationId=300000000471640" /></label>
+                    <div className="source-discovery">
+                      <label htmlFor="company-career-search">Find a company careers page</label>
+                      <div className="source-search-controls">
+                        <input
+                          id="company-career-search"
+                          value={companySearch}
+                          onChange={(event) => setCompanySearch(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              event.preventDefault()
+                              void discoverSources()
+                            }
+                          }}
+                          placeholder="Company name, e.g. Danfoss"
+                        />
+                        <button
+                          className="secondary-button"
+                          disabled={sourceSearchLoading}
+                          onClick={discoverSources}
+                        >
+                          {sourceSearchLoading ? 'Searching…' : 'Find careers page'}
+                        </button>
+                      </div>
+                      <p className="source-search-hint">
+                        {companySearch.trim().length < 2
+                          ? 'Type at least 2 characters to see career-page suggestions.'
+                          : sourceSearchLoading
+                            ? 'Searching career pages…'
+                            : 'Suggestions update as you type.'}
+                      </p>
+                      {sourceSearchError && <p className="source-search-error">{sourceSearchError}</p>}
+                      {sourceResults.length > 0 && (
+                        <>
+                          <p className="source-suggestions-label">Career page suggestions</p>
+                          <ul className="source-results" id="career-source-suggestions" aria-live="polite">
+                          {sourceResults.map((result) => (
+                            <li key={result.url}>
+                              <div>
+                                <a href={result.url} target="_blank" rel="noreferrer">{result.title}</a>
+                                <span>{new URL(result.url).hostname}</span>
+                                <p>{result.snippet || 'Public career-page search result.'}</p>
+                                {result.scraping_supported ? (
+                                  <button className="text-button" onClick={() => addDiscoveredSource(result.url)}>
+                                    Add supported source
+                                  </button>
+                                ) : (
+                                  <span className="source-unsupported">
+                                    Page found; automatic scraping is not supported for this company yet.
+                                  </span>
+                                )}
+                              </div>
+                            </li>
+                          ))}
+                          </ul>
+                        </>
+                      )}
+                    </div>
+                    <label>Approved source URLs (one per line)<textarea rows={4} value={sourcesInput} onChange={(event) => setSourcesInput(event.target.value)} placeholder="https://jobs.nokia.com/en/sites/CX_1/jobs?location=Finland&locationId=300000000471640" /></label>
                   </div>
                 )}
                 {message && <div className="notice success"><CheckCircle2 size={16} /> {message}</div>}

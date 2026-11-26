@@ -61,6 +61,7 @@ class JobPreferences:
     skills: tuple[str, ...]
     keywords: tuple[str, ...]
     remote_only: bool
+    title_match_mode: str = "similar"
     sources: tuple[str, ...] = ()
     minimum_score: int = 0
 
@@ -264,8 +265,13 @@ def _load_job_preferences(raw: Any) -> JobPreferences:
             raise ConfigError(f"job_search.{key} must be an array")
         return tuple(str(item).strip().lower() for item in value if str(item).strip())
 
+    title_match_mode = str(raw.get("title_match_mode", "similar")).lower()
+    if title_match_mode not in {"exact", "similar"}:
+        raise ConfigError("job_search.title_match_mode must be 'exact' or 'similar'")
+
     return JobPreferences(
         titles=strings("titles"),
+        title_match_mode=title_match_mode,
         locations=strings("locations"),
         skills=strings("skills"),
         keywords=strings("keywords"),

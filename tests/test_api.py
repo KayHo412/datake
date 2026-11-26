@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -130,22 +131,50 @@ def test_job_preferences_api(tmp_path: Path) -> None:
         "/jobs/preferences",
         json={
             "titles": ["Python Developer"],
+            "title_match_mode": "exact",
             "locations": ["Finland"],
             "skills": ["Python", "SQL"],
             "keywords": ["Automation"],
             "remote_only": False,
             "sources": [
-                "https://jobs.nokia.com/en/sites/CX_1/jobs?location=Finland"
+                "https://jobs.nokia.com/en/sites/CX_1/jobs?location=Finland&locationId=ID",
+                "https://jobs.danfoss.com/job/?locale=en_GB",
+                "https://jobs.fortum.com/search?searchResultView=LIST",
             ],
             "minimum_score": 30,
         },
     )
     assert saved.status_code == 200
     assert saved.json()["minimum_score"] == 30
+    assert saved.json()["title_match_mode"] == "exact"
+    assert saved.json()["sources"][0].endswith("locationId=ID")
+    assert saved.json()["sources"][1] == "https://jobs.danfoss.com/job/?locale=en_GB"
+    assert saved.json()["sources"][2] == (
+        "https://jobs.fortum.com/search?searchResultView=LIST"
+    )
 
     loaded = client.get("/jobs/preferences")
     assert loaded.status_code == 200
     assert loaded.json()["titles"] == ["python developer"]
+    assert loaded.json()["title_match_mode"] == "exact"
+
+
+def test_job_source_discovery_api(tmp_path: Path) -> None:
+    client = TestClient(create_app(load_settings(write_settings(tmp_path))))
+    expected = [
+        {
+            "title": "Explore careers",
+            "url": "https://jobs.nokia.com/en/sites/CX_1/jobs",
+            "snippet": "Open roles",
+            "scraping_supported": True,
+        }
+    ]
+
+    with patch("datake.api.discover_career_sources", return_value=expected):
+        response = client.get("/jobs/sources/discover?company=Nokia")
+
+    assert response.status_code == 200
+    assert response.json() == {"company": "Nokia", "results": expected}
 
 
 def test_api_rejects_unsupported_upload(tmp_path: Path) -> None:
@@ -157,6 +186,17 @@ def test_api_rejects_unsupported_upload(tmp_path: Path) -> None:
     )
 
     assert response.status_code == 415
+
+
+def test_job_preferences_reject_non_public_sources(tmp_path: Path) -> None:
+    client = TestClient(create_app(load_settings(write_settings(tmp_path))))
+
+    response = client.put(
+        "/jobs/preferences",
+        json={"sources": ["https://127.0.0.1/internal"]},
+    )
+
+    assert response.status_code == 422
 
 
 def test_api_requires_configured_api_key(tmp_path: Path, monkeypatch) -> None:

@@ -90,6 +90,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .job-filter-row { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .job-filter-row label { font-size: 12px; color: #667085; }
 .job-filter-row select, .row-status { height: 34px; border: 1px solid #d8dee7; border-radius: 6px; background: #fff; color: #344054; font-size: 12px; padding: 0 8px; }
+.row-status { padding: 0 30px 0 10px; }
 .jobs-table td { vertical-align: middle; }
 .jobs-table td strong { display: block; }
 .table-secondary { display: block; margin-top: 3px; color: #8791a0; font-size: 11px; }
@@ -100,9 +101,23 @@ tbody tr:last-child td { border-bottom: 0; }
 .settings-panel input { height: 40px; border: 1px solid #d8dee7; border-radius: 6px; padding: 0 10px; background: #ffffff; color: #172033; }
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(220px, 1fr)); gap: 0 16px; }
 .settings-grid label:nth-last-child(1) { grid-column: 1 / -1; }
+.settings-help { grid-column: 1 / -1; margin: -10px 18px 12px; color: #687386; font-size: 12px; line-height: 1.5; }
 .settings-grid textarea { resize: vertical; border: 1px solid #d8dee7; border-radius: 6px; padding: 10px; background: #ffffff; color: #172033; }
 .settings-grid .checkbox-label { display: flex; align-items: center; gap: 8px; }
 .settings-grid .checkbox-label input { width: 16px; height: 16px; }
+.source-discovery { grid-column: 1 / -1; margin: 18px; }
+.source-discovery > label { margin: 0 0 8px; }
+.source-search-controls { display: flex; gap: 8px; }
+.source-search-controls input { flex: 1; min-width: 0; }
+.source-search-hint, .source-suggestions-label { margin: 7px 0 0; color: #7b8696; font-size: 11px; }
+.source-suggestions-label { color: #4d596a; font-weight: 600; }
+.source-results { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.source-results li { border: 1px solid #e3e8ef; border-radius: 6px; padding: 12px; background: #fff; transition: border-color 120ms ease, background 120ms ease; }
+.source-results li:hover { border-color: #b7c5d8; background: #f9fbfd; }
+.source-results a { color: #29405f; font-size: 13px; font-weight: 600; }
+.source-results span { display: block; margin-top: 4px; color: #7b8696; font-size: 11px; }
+.source-results p, .source-search-error { margin: 6px 0; color: #687386; font-size: 12px; line-height: 1.45; }
+.source-unsupported { color: #8a5b16 !important; }
 .spin { animation: spin 1s linear infinite; }
 
 @keyframes spin { to { transform: rotate(360deg); } }

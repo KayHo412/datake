@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
-from urllib.parse import urlparse
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +22,8 @@ from datake.config import JobPreferences, Settings, load_settings
 from datake.history import ProcessingHistory
 from datake.job_search import (
     JobSearchStore,
+    discover_career_sources,
+    is_public_career_source_url,
     read_job_feed,
     scrape_configured_sources,
 )
@@ -198,6 +199,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return {
             "titles": list(preferences.titles),
+            "title_match_mode": preferences.title_match_mode,
             "locations": list(preferences.locations),
             "skills": list(preferences.skills),
             "keywords": list(preferences.keywords),
@@ -205,6 +207,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "sources": list(preferences.sources),
             "minimum_score": preferences.minimum_score,
         }
+
+    @app.get("/jobs/sources/discover")
+    def discover_job_sources(
+        company: str,
+        request: Request,
+    ) -> dict[str, object]:
+        require_api_key(request)
+        try:
+            results = discover_career_sources(company)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"company": company.strip(), "results": results}
 
     @app.put("/jobs/preferences")
     async def save_job_preferences(request: Request) -> dict[str, object]:
@@ -234,26 +250,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         remote_only = payload.get("remote_only", False)
         if not isinstance(remote_only, bool):
             raise HTTPException(status_code=422, detail="remote_only must be boolean")
+        title_match_mode = payload.get("title_match_mode", "similar")
+        if not isinstance(title_match_mode, str) or title_match_mode not in {
+            "exact",
+            "similar",
+        }:
+            raise HTTPException(
+                status_code=422,
+                detail="title_match_mode must be 'exact' or 'similar'",
+            )
+        raw_sources = payload.get("sources", [])
+        if not isinstance(raw_sources, list) or any(
+            not isinstance(source, str) for source in raw_sources
+        ):
+            raise HTTPException(status_code=422, detail="sources must be an array")
+        sources = tuple(source.strip() for source in raw_sources if source.strip())
 
         preferences = JobPreferences(
             titles=string_list("titles"),
+            title_match_mode=title_match_mode,
             locations=string_list("locations"),
             skills=string_list("skills"),
             keywords=string_list("keywords"),
             remote_only=remote_only,
-            sources=string_list("sources"),
+            sources=sources,
             minimum_score=minimum_score,
         )
         for source in preferences.sources:
-            parsed = urlparse(source)
-            if parsed.scheme != "https" or parsed.hostname not in {"jobs.nokia.com"}:
+            if not is_public_career_source_url(source):
                 raise HTTPException(
                     status_code=422,
-                    detail="Only approved HTTPS sources are supported: jobs.nokia.com",
+                    detail="Sources must be public HTTPS job-page URLs",
                 )
         JobSearchStore(runtime.history_db).save_preferences(preferences)
         return {
             "titles": list(preferences.titles),
+            "title_match_mode": preferences.title_match_mode,
             "locations": list(preferences.locations),
             "skills": list(preferences.skills),
             "keywords": list(preferences.keywords),

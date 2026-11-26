@@ -503,6 +503,7 @@ Configure preference matching in `config/settings.json`:
 {
   "job_search": {
     "titles": ["data analyst", "python developer"],
+    "title_match_mode": "similar",
     "locations": ["remote", "ho chi minh"],
     "skills": ["python", "sql", "pandas"],
     "keywords": ["analytics", "automation"],
@@ -516,11 +517,26 @@ and includes the match score and reasons in the API, CLI, frontend, and Excel
 export. Scoring is deterministic and does not automatically submit applications.
 
 Open the frontend **Settings** page to edit job titles, locations, skills,
-keywords, remote preference, minimum match score, and approved source URLs.
-Settings are stored in SQLite and take effect immediately. Source filtering
-can hide listings below the selected match score. Configure `job_search.sources`
-for defaults or initial setup. Nokia Finland
-is included by default:
+keywords, remote preference, title matching mode, minimum match score, and
+approved source URLs. Use **Find a company careers page** to search public web
+results by company name. Public HTTPS career URLs can be saved as sources and
+scraped using a best-effort parser for structured `JobPosting` data and common
+job-link markup. Nokia and Danfoss also use dedicated adapters. Results vary by
+career-site platform; if a page cannot be parsed, scraping reports that rather
+than silently ignoring the source.
+Company names are searched using DuckDuckGo. If its result page is blocked or
+empty, Datake falls back to the official website listed by Wikidata and checks
+that homepage for career links. Danfoss has a verified career-page shortcut.
+Search failures are reported instead of shown as empty results. Title matching
+is case-insensitive and only searches job
+titles. **Exact title matching** requires the entered phrase to appear as a
+phrase; with it unchecked, **similar** matching allows reordered words, common
+plurals, and close spelling differences. Matching title preferences also filter
+out listings that do not match any entered title.
+Settings edited in the frontend are stored in SQLite and take effect after
+saving. Source filtering can hide listings below the selected match score.
+Configure `job_search.sources` for defaults or initial setup. Nokia Finland is
+included by default:
 
 ```json
 {
@@ -533,7 +549,12 @@ is included by default:
 ```
 
 Use `datake jobs scrape` or `POST /jobs/scrape` to retrieve the configured
-public listings. The Nokia adapter uses Nokia's public Oracle recruiting API.
+public listings. Nokia uses its public Oracle recruiting API; Danfoss uses its
+public SuccessFactors job-search endpoint and retrieves up to 100 matches per
+run. Other public HTTPS pages use the best-effort parser, which can read
+structured `JobPosting` data and common job links but cannot guarantee support
+for every dynamic career portal. Requests are restricted to public HTTPS
+hosts, redirects to private hosts are rejected, and page downloads are capped.
 
 Track a listing manually:
 
