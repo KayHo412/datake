@@ -1,14 +1,36 @@
 # Datake
 
-Automated data processing tool for CSV and Excel files.
+**A practical workspace for inspecting, validating, cleaning, and tracking data.**
 
-This project is being built in phases. **Phases 1–17 are implemented**: read,
-validate, profile, compare, clean, merge, monitor, inspect processing history,
-collect from approved sources, deliver cleaned data, run repeatable jobs, expose
-a protected API, and maintain a review-first job checklist across CSV, Excel
-(`.xlsx`), JSON, JSON Lines, and Parquet files.
+[Open the live Datake app](https://datake-production.up.railway.app/) ·
+[Open the API documentation](https://datake-production.up.railway.app/docs)
 
-## Setup
+Datake brings a review-first data workflow to the command line and web: inspect
+files before changing them, apply reusable validation and cleaning rules, keep
+an auditable processing history, and manage job listings and applications.
+The web app and API are deployed together as one service.
+
+## What Datake does
+
+- Read, profile, validate, compare, and clean tabular data.
+- Work with CSV, Excel (`.xlsx`), JSON, JSON Lines, and Parquet files.
+- Collect data from approved APIs, files, and databases, then deliver cleaned
+  results to supported destinations.
+- Automate repeatable processing with dry runs, reports, history, and
+  quarantine for failed inputs.
+- Review job listings, track application tasks, and export a checklist.
+
+## Get started
+
+### Use the deployed app
+
+Visit [datake-production.up.railway.app](https://datake-production.up.railway.app/).
+The interactive API reference is available at
+[`/docs`](https://datake-production.up.railway.app/docs).
+
+### Install the CLI locally
+
+Requirements: Python 3.11 or later.
 
 ```bash
 python3 -m venv .venv
@@ -16,73 +38,54 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-## Usage
+For optional PostgreSQL, SFTP, and S3 connectors, install the connectors extra:
 
 ```bash
-datake read data/input/sample_customers.csv
-datake read data/input/sample_customers.xlsx
-datake validate data/input/sample_customers_dirty.csv
-datake validate data/input/sample_customers_dirty.csv --profile lenient_customer_import
-datake profile data/input/sample_customers_dirty.csv
-datake profile data/input/sample_customers_dirty.csv --json
-datake compare data/input/old.csv data/input/new.csv --key customer_id
-datake compare data/input/old.csv data/input/new.csv --key customer_id --json
-datake clean data/input/sample_customers_dirty.csv
-datake clean data/input/sample_customers_dirty.csv --profile lenient_customer_import
-datake profiles
-datake fetch https://api.example.com/products --output data/input/products.json
-datake fetch-csv https://docs.google.com/spreadsheets/d/ID/export?format=csv \
-  --output data/input/products.csv
-datake fetch-sqlite data/source.db "SELECT * FROM products" \
-  --output data/input/products.csv
-datake export data/input/products.csv \
-  --sqlite data/destinations/catalog.db --table products --if-exists replace
-datake merge
-datake watch --once
-datake watch
-datake status
-datake status --json
-datake report --status failed
-datake report --json
-datake watch --once --dry-run
-datake job run input_cleanup
-datake job run input_cleanup --dry-run
-datake job watch input_cleanup
-datake job cancel input_cleanup
-datake job status
+pip install -e ".[dev,connectors]"
 ```
 
-- `read` — load a CSV or `.xlsx` file and show rows (does not change it)
-- `validate` — list quality problems (does not change it)
-- `validate --profile NAME` — apply a named validation and cleaning rule profile
-- `profile` — summarize columns, missing values, duplicates, and common values
-  without changing the file; numeric IQR outliers and singleton values are
-  reported as unusual values
-- `compare` — report rows added, removed, and changed between two datasets;
-  use repeated `--key` options to match records by one or more columns
-- `clean` — write a cleaned copy to `data/processed/` (original stays in `data/input/`)
-- `clean --profile NAME` — clean using a named rule profile
-- `profiles` — list named profiles configured in `settings.json`
-- `fetch` — fetch an approved JSON API response into a `.json` input file
-- `fetch-csv` — fetch an approved CSV URL, including a published Google Sheet
-- `fetch-sqlite` — run a read-only SQLite query into a Datake input file
-- `fetch-postgres` — run a read-only PostgreSQL query (connector extra required)
-- `fetch-sftp` — fetch an SFTP file (connector extra required)
-- `fetch-s3` — fetch an S3 object (connector extra required)
-- `export` — clean and deliver a dataset to SQLite, an approved HTTP API, or S3
-- `merge` — clean files in `data/input/` and combine those with the same columns
-- `watch --once` — process the current input batch and exit
-- `watch` — poll `data/input/` continuously for new files
-- `status` — show run totals and recent automated processing outcomes
-- `status --json` — emit status data for scripts and monitoring tools
-- `report` — list recorded processing runs, optionally filtered by status
-- `report --json` — emit report history for scripts and monitoring tools
-- `watch --dry-run` — preview files without writing output, moving files, or
-  recording history
-- `job run NAME` — run a configured repeatable job once
-- `job watch NAME` — run a configured job on its interval
-- `job cancel NAME` — request cancellation of a running job
-- `job status` — show persistent job runs and outcomes
+## CLI quick reference
+
+```bash
+# Inspect and improve a dataset
+datake read data/input/customers.csv
+datake profile data/input/customers.csv
+datake validate data/input/customers.csv
+datake clean data/input/customers.csv
+
+# Compare, collect, or deliver data
+datake compare data/input/old.csv data/input/new.csv --key customer_id
+datake fetch https://api.example.com/products --output data/input/products.json
+datake export data/input/products.csv \
+  --sqlite data/destinations/catalog.db --table products --if-exists replace
+
+# Automate processing and inspect outcomes
+datake watch --once --dry-run
+datake watch --once
+datake status
+datake report
+```
+
+Use `datake --help` or `datake COMMAND --help` for the full command options.
+Named validation and cleaning profiles can be selected with `--profile NAME`;
+use `datake profiles` to list configured profiles.
+
+### Main commands
+
+| Command | Purpose |
+| --- | --- |
+| `read`, `profile`, `validate` | Inspect data and identify quality issues without changing the source. |
+| `compare` | Report rows added, removed, or changed between two datasets. |
+| `clean` | Apply configured rules and write a cleaned output. |
+| `fetch`, `fetch-csv`, `fetch-sqlite` | Collect data from approved endpoints or a local SQLite database. |
+| `fetch-postgres`, `fetch-sftp`, `fetch-s3` | Use optional connectors to collect data. |
+| `export` | Clean and deliver data to supported destinations. |
+| `merge`, `watch` | Combine compatible input files or process them automatically. |
+| `status`, `report` | Inspect processing totals, history, and failures. |
+| `job` | Run, monitor, cancel, and inspect configured recurring jobs. |
+| `jobs` | Search and manage imported job listings and application tracking. |
+
+Run `datake COMMAND --help` for command-specific usage and options.
 
 ## Automated processing
 
@@ -138,9 +141,8 @@ watcher waits until size and modification time stop changing before reading.
 
 ## REST connector
 
-Phase 12 begins with a deliberately narrow REST connector. It performs a
-read-only HTTP GET for an approved JSON endpoint and saves an array of records
-as a normal `.json` input file:
+The REST connector performs a read-only HTTP GET for an approved JSON endpoint
+and saves an array of records as a normal `.json` input file:
 
 ```bash
 datake fetch https://api.example.com/products \
@@ -173,38 +175,34 @@ explicitly permit automated access and configure `allowed_hosts` in production.
 pytest
 ```
 
-## Try the backend MVP
+## Web app and API
 
-Install the API dependencies:
-
-```bash
-pip install -e ".[dev]"
-```
-
+The web interface and FastAPI backend are served by the same application.
 Start the local server from the project directory:
 
 ```bash
 uvicorn datake.api:app --reload
 ```
 
-Open the integrated web interface at
-[`http://127.0.0.1:8000`](http://127.0.0.1:8000), or the interactive API page at
-[`http://127.0.0.1:8000/docs`](http://127.0.0.1:8000/docs). The MVP supports:
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) for the web app or
+[`/docs`](http://127.0.0.1:8000/docs) for the interactive API reference. The
+deployed app is available at
+[datake-production.up.railway.app](https://datake-production.up.railway.app/).
 
-- `GET /health` — check that the server is running.
-- `POST /files` — upload a CSV or `.xlsx` file.
-- `POST /files/{file_id}/process` — clean the uploaded file.
-- `GET /jobs/{job_id}` — see processing results.
-- `GET /jobs/{job_id}/report` — read the JSON report.
-- `GET /files/{file_id}/download` — download the cleaned CSV.
+The API supports file uploads and processing, reports and downloads, dashboard
+data, job-listing search and management, and approved-source webhooks. Processing
+runs in a background task; clients can poll `GET /jobs/{job_id}` until the job
+is `completed` or `failed`. See the complete endpoint schemas in the API
+reference.
 
-API files and job metadata are persisted in the configured SQLite history
-database, while processing runs in a FastAPI background task. Clients should
-poll `GET /jobs/{job_id}` until the status is `completed` or `failed`.
-Set `DATAKE_API_KEY` to require an `X-API-Key` header on all file, webhook, job,
-and download endpoints; `/health` remains public.
+Set `DATAKE_API_KEY` on the server to require an `X-API-Key` header for
+protected application endpoints. `/health` remains public. The API key does
+not restrict access to the web page itself; use an access proxy if the
+interface needs to be private.
 
-For frontend development, run Vite separately:
+### Frontend development
+
+Vite can run separately during frontend development:
 
 ```bash
 cd frontend
@@ -212,59 +210,27 @@ npm install
 npm run dev
 ```
 
-Open [`http://127.0.0.1:5173`](http://127.0.0.1:5173). Vite proxies `/api`
-requests to the FastAPI server on port `8000`. Run `npm run build` to rebuild
-the integrated UI served by FastAPI at `/`.
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173). Vite proxies API requests
+to the local FastAPI server on port `8000`. Run `npm run build` to build the
+static frontend served by FastAPI in production.
 
-## Backend MVP
+## Deployment
 
-Datake now includes a small FastAPI backend for trying the processing workflow
-from another application:
+The root `Dockerfile` builds the frontend and packages it with the FastAPI
+service. Datake is deployed on Railway at
+[https://datake-production.up.railway.app/](https://datake-production.up.railway.app/).
 
-```bash
-uvicorn datake.api:app --reload
-```
+For a Railway deployment, mount a persistent volume at `/app/data` to retain
+the SQLite database, uploaded files, job preferences, reports, and generated
+data across redeployments. Configure `DATAKE_API_KEY` as a Railway service
+variable if API-key protection is required. Application API endpoints can be
+protected this way, but the web page and `/health` remain publicly reachable
+unless an access-control layer is configured in front of the service.
 
-Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) to use the
-interactive API page. The available endpoints are:
+## Implemented capabilities
 
-- `GET /health`
-- `POST /files`
-- `POST /files/{file_id}/process`
-- `GET /jobs/{job_id}`
-- `GET /jobs/{job_id}/report`
-- `GET /files/{file_id}/download`
-
-The backend accepts all configured tabular uploads, queues processing in the
-background, stores files and job metadata locally, and returns a cleaned file
-and JSON report. API job metadata survives server restarts.
-
-## Deploy on Railway
-
-The root `Dockerfile` builds the frontend and runs the FastAPI application.
-Deploy this repository from GitHub on Railway, then configure the service:
-
-1. Generate a Railway domain under **Settings → Networking**.
-2. Add a persistent volume mounted at `/app/data`. This preserves the SQLite
-   database, job preferences, uploaded files, and generated data across
-   redeploys.
-3. Add a `DATAKE_API_KEY` service variable with a long, unique secret. Enter
-   that same value under **Settings → API key** in the Datake web interface.
-4. Use a paid Railway plan for an always-on service; the free plan may sleep
-   when idle.
-
-The API key protects application API endpoints, but the web page and `/health`
-remain publicly reachable. Use an access proxy such as Cloudflare Access in
-front of a custom domain if the page itself must be restricted to your account.
-Keeping the service online also does not schedule job scraping; scraping is
-still started from the application.
-
-## Future roadmap
-
-Datake currently has a command-line tool and a small backend MVP that read,
-check, profile, compare, clean, report, collect, deliver, and automate data.
-The completed phases below describe the current implementation; future work is
-called out explicitly within each phase.
+Datake's implemented capabilities are grouped below by the project phases
+that delivered them. The web app is deployed alongside the CLI and API.
 
 ### Phase 9 — Understand data before changing it (complete)
 
@@ -370,22 +336,10 @@ Supported row-filter operators are `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`,
 - All connectors produce normal Datake input files, so they share the same
   validation, cleaning, reporting, and history pipeline.
 
-Collection from websites is limited to explicitly approved structured JSON or
-CSV endpoints. Datake does not scrape arbitrary pages.
-
-Website collection should create a table internally and send it through the
-same validation, cleaning, reporting, and history system. A user would not
-need to upload a CSV for this workflow.
-
-The future website workflow is:
-
-```text
-approved website -> collect information -> validate -> clean -> report
-```
-
-Datake must respect website terms, robots rules, request limits, and privacy.
-It must not bypass passwords, CAPTCHA systems, paywalls, or other security
-controls.
+The general-purpose web connector is limited to explicitly approved structured
+JSON or CSV endpoints; it does not scrape arbitrary web pages. Datake respects
+source terms, robots rules, request limits, and privacy, and does not bypass
+passwords, CAPTCHA systems, paywalls, or other security controls.
 
 ### Phase 13 — Deliver data to useful destinations (complete)
 
@@ -393,10 +347,10 @@ controls.
   and S3 objects.
 - Existing local outputs remain available in CSV, Excel, JSON, or Parquet.
 
-Database tables, cloud storage, and another approved API are now supported.
+Database tables, cloud storage, and approved APIs are supported as destinations.
 Destinations use explicit allowlisting and size limits where applicable.
 
-This will allow workflows such as:
+This supports workflows such as:
 
 ```text
 online shop -> Datake -> clean data -> company database
@@ -428,7 +382,8 @@ Configure a webhook per job:
 ```
 
 Webhook hosts must be included in `connectors.allowed_hosts` when host
-allowlisting is enabled. Email, Slack, and Teams adapters remain future work.
+allowlisting is enabled. Direct email, Slack, and Teams notification adapters
+are not currently included.
 
 ### Phase 15 — Backend API hardening (complete)
 
@@ -439,13 +394,20 @@ metadata, and optional API-key protection:
 ```text
 POST /files
 POST /files/{file_id}/process
-GET  /files/{file_id}
 GET  /files/{file_id}/download
+GET  /jobs/{job_id}
+GET  /jobs/{job_id}/report
 GET  /dashboard
+GET  /jobs/preferences
+GET  /jobs/sources/discover
 GET  /jobs/listings
 POST /jobs/listings/import
+POST /jobs/listings
 PATCH /jobs/listings/{listing_id}
+DELETE /jobs/listings/{listing_id}
+POST /jobs/scrape
 POST /jobs/listings/export
+POST /webhooks/{source}
 ```
 
 Processing runs in the background so a web request does not need to wait for
@@ -477,22 +439,15 @@ Reports and dashboards can show:
 - Changes between runs.
 - Failed jobs and warnings.
 
-Future privacy features could include:
-
-- Detecting personal information.
-- Hiding or hashing names, emails, phone numbers, and addresses.
-- Creating safe test data.
-- Access control and audit history.
-
-AI-assisted explanations may eventually summarize unusual patterns or suggest
-rules, but production cleaning decisions should remain controlled by explicit,
-repeatable rules.
+Privacy detection is based on column names only. It does not inspect, hide, or
+hash cell values and is not a substitute for access controls or a privacy
+compliance review. Cleaning remains governed by explicit, repeatable rules.
 
 ### Phase 17 — Job search and application checklist (complete)
 
-Datake now supports a local, review-first job-search workflow using approved
-CSV, JSON, or JSON Lines feeds. It does not bypass
-logins, CAPTCHA systems, paywalls, or other security controls.
+Datake includes a local, review-first job-search workflow using approved CSV,
+JSON, or JSON Lines feeds. It does not bypass logins, CAPTCHA systems, paywalls,
+or other security controls.
 
 The implemented workflow is:
 
